@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214-v8-moteur">
+<link rel="stylesheet" href="style.css?v=20261214-v9-guidage">
 </head>
 <body>
 <header class="topbar" id="topbar">
@@ -465,11 +465,41 @@
         calcul des mesures, directement sur votre téléphone, et sont effacées dès la mesure terminée.
         Seules les mesures (des chiffres) sont transmises à l'atelier.
       </div>
-      <div class="conseils">
-        <strong>Pour des mesures fiables :</strong> vêtements près du corps, pieds nus ou chaussettes, bras décollés du buste de 20 à 30° (mains nettement loin des hanches),
-        téléphone à hauteur de hanche, corps entier visible, bonne lumière, fond dégagé.
+      <div class="prep" id="prep-panel">
+        <h3>Préparez la prise de mesure</h3>
+        <p class="prep-lead">Comme un studio photo à la maison : 30 secondes de préparation, puis la voix et l'écran vous guident pas à pas.</p>
+        <div class="prep-grid">
+          <figure class="prep-illu" aria-hidden="true">
+            <svg viewBox="0 0 320 220" role="img" aria-label="Schéma : téléphone posé verticalement, personne reculée de 2 à 3 mètres">
+              <rect x="8" y="18" width="10" height="184" rx="4" fill="#cbb59a"/>
+              <rect x="26" y="86" width="34" height="64" rx="7" fill="#2b1a22"/>
+              <rect x="30" y="92" width="26" height="46" rx="3" fill="#f7ead9"/>
+              <circle cx="43" cy="99" r="3.2" fill="#7c2d4e"/>
+              <path d="M62 92 L196 40 M62 144 L196 196" stroke="#c9a24b" stroke-width="2" stroke-dasharray="5 5" fill="none"/>
+              <circle cx="238" cy="52" r="15" fill="#a63a63"/>
+              <path d="M238 68 L238 128 M238 82 L206 112 M238 82 L270 112 M238 128 L220 196 M238 128 L256 196" stroke="#7c2d4e" stroke-width="9" stroke-linecap="round" fill="none"/>
+              <path d="M70 208 L206 208" stroke="#8a6420" stroke-width="2.5"/>
+              <path d="M70 208 l10 -5 v10 z M206 208 l-10 -5 v10 z" fill="#8a6420"/>
+              <text x="138" y="200" text-anchor="middle" font-size="15" font-weight="700" fill="#8a6420">2 à 3 m</text>
+            </svg>
+            <figcaption>Téléphone vertical, à hauteur de hanche ou de poitrine — puis reculez.</figcaption>
+          </figure>
+          <ul class="prep-list">
+            <li><strong>Posez le téléphone</strong> vertical, contre un mur ou sur un support stable, à hauteur de hanche ou de poitrine. Essuyez l'objectif.</li>
+            <li><strong>Reculez de 2 à 3 mètres</strong>, jusqu'à voir tout votre corps, de la tête aux pieds.</li>
+            <li><strong>Lumière de face</strong> (fenêtre ou lampe devant vous, pas derrière) et <strong>fond uni</strong>, dégagé.</li>
+            <li><strong>Vêtements près du corps</strong>, pieds nus ou en chaussettes, cheveux attachés si possible.</li>
+            <li><strong>Bras décollés de 20 à 30°</strong>, mains nettement loin des hanches — comme un A très ouvert.</li>
+            <li><strong>Son activé</strong> : la voix vous dira quoi corriger, sans avoir à lire l'écran de loin.</li>
+          </ul>
+        </div>
+        <div class="row prep-actions">
+          <button id="btn-prep-ready" class="btn primary big">Je suis prêt, lancer le guidage</button>
+          <button id="btn-sound-prep" class="btn" aria-pressed="true">🔊 Guidage vocal : activé</button>
+        </div>
+        <p class="hint">Pas de caméra ou pas envie ? La saisie manuelle et le choix d'une photo existante restent disponibles ci-dessous.</p>
       </div>
-      <div class="capture-live">
+      <div class="capture-live hidden" id="capture-live">
         <div class="live-head">
           <h3 id="live-title">Étape photo 1/2 — De face</h3>
           <div class="live-tabs">
@@ -480,12 +510,17 @@
         <div class="stage">
           <video id="live-video" autoplay playsinline muted></video>
           <canvas id="live-overlay"></canvas>
+          <div id="live-instruction" class="live-instruction" role="status" aria-live="polite">Placez-vous dans le cadre</div>
+          <button id="btn-sound" class="sound-btn" aria-pressed="true" aria-label="Activer ou couper le guidage vocal" title="Guidage vocal">🔊</button>
+          <div id="live-arrow" class="live-arrow hidden" aria-hidden="true">⬇</div>
           <div id="live-countdown" class="countdown hidden">3</div>
+          <div id="live-flash" class="live-flash" aria-hidden="true"></div>
           <div id="live-placeholder" class="placeholder">
             <p>La caméra guide la prise de vue en direct.<br>Posez le téléphone à hauteur de hanche, reculez jusqu'à voir votre corps entier dans le cadre.</p>
             <button id="btn-start-camera" class="btn primary big">Démarrer la caméra</button>
           </div>
         </div>
+        <div class="live-progress" aria-hidden="true"><div id="live-progress-fill"></div></div>
         <ul id="live-checks" class="checks">
           <li data-check="corps">Corps entier visible</li>
           <li data-check="distance">Bonne distance</li>
@@ -495,7 +530,10 @@
         </ul>
         <p id="live-status" class="hint">La photo se prend automatiquement quand tous les voyants sont verts.</p>
         <div class="row">
-          <button id="btn-capture-now" class="btn" disabled>Capturer maintenant</button>
+          <span class="capture-wrap">
+            <svg class="countdown-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" class="ring-bg"/><circle id="countdown-ring-fill" cx="22" cy="22" r="19" class="ring-fill"/></svg>
+            <button id="btn-capture-now" class="btn" disabled>Capturer maintenant</button>
+          </span>
           <button id="btn-stop-camera" class="btn ghost hidden">Arrêter la caméra</button>
           <label class="btn ghost file-small">Ou choisir une photo existante
             <input id="input-upload" type="file" accept="image/*" hidden>
@@ -605,6 +643,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="app.js?v=20261214-v8-moteur"></script>
+<script type="module" src="app.js?v=20261214-v9-guidage"></script>
 </body>
 </html>

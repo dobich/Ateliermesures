@@ -2,7 +2,7 @@
 // Stratégie : network-first pour HTML/JS/CSS (les mises à jour arrivent
 // immédiatement), cache-first pour les icônes. Le modèle MediaPipe (CDN)
 // n'est pas mis en cache ici : sans réseau, la capture manuelle reste possible.
-const CACHE = 'ateliermesures-v5-moteur';
+const CACHE = 'ateliermesures-v6-guidage';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png'];
 

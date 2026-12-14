@@ -506,6 +506,9 @@ function startFlow(mode) {
     : 'Valeurs calculées depuis les photos, modifiables. Vérifiez les mesures critiques avant découpe. Confiance : <span class="conf haute">haute</span> <span class="conf moyenne">moyenne</span> <span class="conf basse">à confirmer</span>';
   $('panel-envoi').classList.add('hidden');
   clearPhotos(); state.mesures = null;
+  // Chaque parcours repart de l'écran de préparation guidée.
+  $('prep-panel')?.classList.remove('hidden');
+  $('capture-live')?.classList.add('hidden');
   setStep(1);
   showView('nouvelle');
 }
@@ -648,20 +651,108 @@ $('btn-recap-copy').addEventListener('click', async () => {
 })();
 
 // ---------- Capture caméra live guidée ----------
-const live={side:'face',stream:null,landmarker:null,raf:null,stableSince:0,counting:false,lastTs:0};
+const live={side:'face',stream:null,landmarker:null,raf:null,stableSince:0,counting:false,lastTs:0,redKey:null,redSince:0,instruction:''};
 const video=$('live-video'), overlay=$('live-overlay');
+const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-function setLiveSide(side){
-  live.side=side; live.stableSince=0;
+// ---------- Guidage vocal français (bonus : le texte reste toujours affiché) ----------
+// Démarre uniquement après un geste utilisateur (bouton « Je suis prêt »),
+// repli silencieux si speechSynthesis est absent.
+const voice={
+  enabled:(()=>{try{return localStorage.getItem('am-guidage-vocal')!=='off';}catch{return true;}})(),
+  last:{},
+  frVoice:null,
+  pickVoice(){
+    try{
+      const vs=speechSynthesis.getVoices();
+      this.frVoice=vs.find(v=>/^fr[-_]FR/i.test(v.lang))||vs.find(v=>/^fr/i.test(v.lang))||null;
+    }catch{this.frVoice=null;}
+  },
+  speak(text,key=text,{force=false,rate=0.95}={}){
+    if(!this.enabled||!('speechSynthesis' in window)||!text) return;
+    const now=Date.now();
+    // Anti-répétition : même consigne au plus une fois toutes les 6 s
+    // (sauf compte à rebours / transitions, forcés).
+    if(!force&&this.last[key]&&now-this.last[key]<6000) return;
+    this.last[key]=now;
+    try{
+      if(force) speechSynthesis.cancel();
+      else if(speechSynthesis.speaking||speechSynthesis.pending) return; // ne pas empiler
+      const u=new SpeechSynthesisUtterance(text);
+      u.lang='fr-FR'; u.rate=rate;
+      if(!this.frVoice) this.pickVoice();
+      if(this.frVoice) u.voice=this.frVoice;
+      speechSynthesis.speak(u);
+    }catch(e){console.warn('Guidage vocal indisponible',e);}
+  },
+  stop(){try{speechSynthesis.cancel();}catch{}}
+};
+if('speechSynthesis' in window){
+  voice.pickVoice();
+  speechSynthesis.addEventListener?.('voiceschanged',()=>voice.pickVoice());
+}
+function refreshSoundButtons(){
+  const on=voice.enabled;
+  const b=$('btn-sound'); if(b){b.textContent=on?'🔊':'🔇';b.setAttribute('aria-pressed',String(on));}
+  const p=$('btn-sound-prep'); if(p){p.textContent=on?'🔊 Guidage vocal : activé':'🔇 Guidage vocal : coupé';p.setAttribute('aria-pressed',String(on));}
+}
+function toggleVoice(){
+  voice.enabled=!voice.enabled;
+  try{localStorage.setItem('am-guidage-vocal',voice.enabled?'on':'off');}catch{}
+  if(!voice.enabled) voice.stop();
+  refreshSoundButtons();
+  if(voice.enabled) voice.speak('Guidage vocal activé.','son-on',{force:true});
+}
+$('btn-sound')?.addEventListener('click',toggleVoice);
+$('btn-sound-prep')?.addEventListener('click',toggleVoice);
+refreshSoundButtons();
+
+// Écran de préparation → guidage : le clic débloque l'audio (politiques
+// navigateur), puis la caméra démarre.
+$('btn-prep-ready')?.addEventListener('click',()=>{
+  $('prep-panel').classList.add('hidden');
+  $('capture-live').classList.remove('hidden');
+  voice.speak('Posez le téléphone à hauteur de hanche, puis reculez de deux à trois mètres. Placez-vous de face, bras légèrement décollés.','prep',{force:true});
+  setInstruction(live.side==='face'?'Placez-vous de face, bras légèrement décollés':'Tournez-vous de profil');
+  startCamera();
+});
+
+function setInstruction(text,ok=false,arrow=null){
+  if(live.instruction!==text){
+    live.instruction=text;
+    const el=$('live-instruction');
+    if(el) el.textContent=text;
+  }
+  const el=$('live-instruction');
+  if(el) el.classList.toggle('ok',ok);
+  const ar=$('live-arrow');
+  if(ar){
+    if(arrow){ar.textContent=arrow;ar.classList.remove('hidden');}
+    else ar.classList.add('hidden');
+  }
+}
+function setProgress(okCount){
+  const f=$('live-progress-fill');
+  if(f) f.style.width=Math.round(okCount/5*100)+'%';
+}
+
+function setLiveSide(side,announce=false){
+  live.side=side; live.stableSince=0; live.redKey=null; live.redSince=0;
   $('live-title').textContent = side==='face' ? 'Étape photo 1/2 — De face' : 'Étape photo 2/2 — De profil';
   $('tab-face').className='btn'+(side==='face'?' primary':'');
   $('tab-profil').className='btn'+(side==='profil'?' primary':'');
   $('live-status').textContent = side==='face'
     ? 'Face à la caméra, bras décollés de 20 à 30°, mains nettement loin des hanches. Capture automatique quand tout est vert.'
     : 'Tournez-vous de profil, bras légèrement en arrière du buste, main loin du ventre. Capture automatique quand tout est vert.';
+  setInstruction(side==='face'?'Placez-vous de face, bras légèrement décollés':'Tournez-vous de profil, bras en arrière');
+  if(announce&&live.stream){
+    voice.speak(side==='face'
+      ? 'Placez-vous de face, bras légèrement décollés.'
+      : 'Tournez-vous de profil, bras légèrement en arrière du buste.','side-'+side,{force:true});
+  }
 }
-$('tab-face').addEventListener('click',()=>setLiveSide('face'));
-$('tab-profil').addEventListener('click',()=>setLiveSide('profil'));
+$('tab-face').addEventListener('click',()=>setLiveSide('face',true));
+$('tab-profil').addEventListener('click',()=>setLiveSide('profil',true));
 
 $('btn-start-camera').addEventListener('click',startCamera);
 $('btn-stop-camera').addEventListener('click',stopCamera);
@@ -706,12 +797,18 @@ async function startCamera(){
   $('btn-stop-camera').classList.remove('hidden');
   $('btn-capture-now').disabled=false;
   drawGuide(null,false);
+  voice.speak(live.side==='face'
+    ? 'Placez-vous de face, bras légèrement décollés.'
+    : 'Tournez-vous de profil, bras légèrement en arrière du buste.','side-'+live.side);
   initLiveLandmarker();
   liveLoop();
 }
 function stopCamera(){
   if(live.raf) cancelAnimationFrame(live.raf);
   cancelCountdown();
+  voice.stop();
+  live.redKey=null; live.redSince=0;
+  setProgress(0);
   live.stream?.getTracks().forEach(t=>t.stop()); live.stream=null;
   video.srcObject=null;
   // Réactiver le bouton de démarrage, sinon impossible de relancer la caméra
@@ -767,15 +864,46 @@ function evaluatePose(lm,side){
     : true;
   checks.posture = shoulderTilt<0.035&&armsAway;
   checks.angle = side==='face' ? shoulderWidth>0.13 : shoulderWidth<0.085;
-  return {checks,allOk:checks.corps&&checks.distance&&checks.posture&&checks.angle,lm};
+  // Diagnostic pour le guidage (quelle correction annoncer, dans quel sens).
+  const diag={heightFrac,shoulderWidth,shoulderTilt,armsAway,
+    centerX:(shL.x+shR.x+hipL.x+hipR.x)/4, top, bottom};
+  return {checks,allOk:checks.corps&&checks.distance&&checks.posture&&checks.angle,lm,diag};
+}
+// Consigne du moment, par priorité : corps entier > distance > angle >
+// posture > stabilité. Retourne {key, text (écran), voice, arrow}.
+function guidanceFor(checks,diag,side,lm){
+  if(!lm) return {key:'absent',text:'Placez-vous dans le cadre',voice:'Placez-vous dans le cadre, face au téléphone.',arrow:null};
+  if(!checks.corps) return {key:'corps',text:'Reculez : on doit voir tout le corps',voice:'Reculez un peu, on doit voir tout votre corps, de la tête aux pieds.',arrow:'⬇'};
+  if(!checks.distance){
+    return diag.heightFrac>=0.94
+      ? {key:'trop-pres',text:'Trop près : reculez un peu',voice:'Vous êtes trop près. Reculez un peu.',arrow:'⬇'}
+      : {key:'trop-loin',text:'Trop loin : avancez un peu',voice:'Vous êtes trop loin. Avancez un peu.',arrow:'⬆'};
+  }
+  // Recentrage horizontal (aperçu miroir : l'écran inverse la gauche/droite).
+  const screenX=1-diag.centerX;
+  if(Math.abs(screenX-0.5)>0.16) return {key:'centre',text:'Recentrez-vous dans le cadre',voice:'Recentrez-vous dans le cadre.',arrow:screenX>0.5?'⬅':'➡'};
+  if(!checks.angle){
+    return side==='face'
+      ? {key:'angle-face',text:'Mettez-vous de face',voice:'Mettez-vous bien de face, face au téléphone.',arrow:'↻'}
+      : {key:'angle-profil',text:'Tournez-vous de profil',voice:'Tournez-vous de profil, un quart de tour.',arrow:'↻'};
+  }
+  if(!checks.posture){
+    if(!diag.armsAway&&side==='face') return {key:'bras',text:'Écartez les bras, mains loin des hanches',voice:'Écartez les bras, mains nettement loin des hanches.',arrow:'↔'};
+    return {key:'droit',text:'Tenez-vous bien droit',voice:'Tenez-vous bien droit, épaules à la même hauteur.',arrow:null};
+  }
+  if(!checks.stable) return {key:'stable',text:'Parfait, ne bougez plus…',voice:'Parfait, ne bougez plus.',arrow:null};
+  return {key:'ok',text:'Ne bougez plus, photo…',voice:null,arrow:null};
 }
 function drawGuide(lm,allOk){
   const w=overlay.width=video.videoWidth||720, h=overlay.height=video.videoHeight||960;
   const ctx=overlay.getContext('2d'); ctx.clearRect(0,0,w,h);
   // Cadre silhouette cible
   ctx.strokeStyle=allOk?'#2ecc71':'rgba(255,210,63,.9)'; ctx.lineWidth=Math.max(3,w*0.006);
-  ctx.setLineDash([18,12]); ctx.lineDashOffset=-(performance.now()/28)%30;
-  const cx=w/2, top=h*0.04, bottom=h*0.97, halfW=w*0.30;
+  ctx.setLineDash([18,12]);
+  ctx.lineDashOffset=reducedMotion?0:-(performance.now()/28)%30;
+  const cx=w/2, top=h*0.04, bottom=h*0.97;
+  // Silhouette cible différente selon l'étape : large de face, fine de profil.
+  const halfW=live.side==='profil'?w*0.16:w*0.30;
   ctx.beginPath();
   ctx.ellipse(cx,top+h*0.055,w*0.085,h*0.055,0,0,7); ctx.stroke();
   ctx.beginPath();
@@ -800,7 +928,7 @@ function liveLoop(){
     live.lastTs=now;
     let lm=null;
     try{ lm=live.landmarker.detectForVideo(video,now).landmarks?.[0]||null; }catch(e){}
-    const {checks,allOk}=evaluatePose(lm,live.side);
+    const {checks,allOk,diag}=evaluatePose(lm,live.side);
     if(allOk){ if(!live.stableSince) live.stableSince=now; }
     else live.stableSince=0;
     checks.stable = live.stableSince && (now-live.stableSince>600);
@@ -808,25 +936,43 @@ function liveLoop(){
       const li=document.querySelector(`[data-check="${k}"]`);
       li.className=v?'ok':(lm?'ko':'');
     }
+    setProgress(Object.values(checks).filter(Boolean).length);
+    // Consigne géante + correction vocale si le même voyant reste rouge >3 s.
+    if(!live.counting){
+      const g=guidanceFor(checks,diag,live.side,lm);
+      setInstruction(g.text,g.key==='ok'||g.key==='stable',g.arrow);
+      if(g.key==='ok'||g.key==='stable'){ live.redKey=null; live.redSince=0; }
+      else{
+        if(live.redKey!==g.key){ live.redKey=g.key; live.redSince=now; }
+        else if(now-live.redSince>3000&&g.voice) voice.speak(g.voice,'corr-'+g.key);
+      }
+    }
     drawGuide(lm,allOk&&checks.stable);
     if(checks.stable&&!live.counting) startCountdown();
     if(!allOk&&live.counting) cancelCountdown();
   }
   live.raf=requestAnimationFrame(liveLoop);
 }
+function setRing(frac){ // anneau autour du bouton de capture
+  const r=$('countdown-ring-fill');
+  if(r) r.style.strokeDashoffset=String(119.4*(1-Math.max(0,Math.min(1,frac))));
+}
 function startCountdown(){
   live.counting=true;
   const el=$('live-countdown'); el.classList.remove('hidden');
-  let n=3; el.textContent=n;
+  setInstruction('Ne bougez plus, photo…',true,null);
+  let n=3; el.textContent=n; setRing(1/3);
+  voice.speak('3','count',{force:true,rate:1.05});
   live.countTimer=setInterval(()=>{
     n--;
-    if(n<=0){ clearInterval(live.countTimer); el.classList.add('hidden'); live.counting=false; capturePhoto(); }
-    else el.textContent=n;
+    if(n<=0){ clearInterval(live.countTimer); el.classList.add('hidden'); live.counting=false; setRing(1); capturePhoto(); }
+    else{ el.textContent=n; setRing((4-n)/3); voice.speak(String(n),'count',{force:true,rate:1.05}); }
   },700);
 }
 function cancelCountdown(){
   clearInterval(live.countTimer); live.counting=false;
   $('live-countdown').classList.add('hidden');
+  setRing(0);
 }
 $('btn-capture-now').addEventListener('click',()=>{cancelCountdown();capturePhoto();});
 async function capturePhoto(){
@@ -842,15 +988,30 @@ async function capturePhoto(){
   ctx.drawImage(video,0,0);
   const img=new Image();
   await new Promise(r=>{img.onload=r;img.src=c.toDataURL('image/jpeg',0.92);});
+  // Retour immédiat : flash visuel + vibration si le téléphone le permet.
+  const flash=$('live-flash');
+  if(flash&&!reducedMotion){ flash.classList.remove('go'); void flash.offsetWidth; flash.classList.add('go'); }
+  try{navigator.vibrate?.(80);}catch{}
   await registerPhoto(live.side,img);
-  if(live.side==='face'){ setLiveSide('profil'); }
-  else { stopCamera(); $('live-status').textContent='✓ Deux photos capturées. Vous pouvez calculer les mesures.'; }
+  if(live.side==='face'){
+    setLiveSide('profil');
+    voice.speak('Photo prise. Tournez-vous de profil, bras légèrement en arrière du buste.','transition-profil',{force:true});
+  }
+  else {
+    stopCamera();
+    $('live-status').textContent='✓ Deux photos capturées. Vous pouvez calculer les mesures.';
+    setInstruction('Mesures terminées ✓',true,null);
+    voice.speak('Mesures terminées. Vous pouvez calculer vos mesures.','fin',{force:true});
+  }
 }
 $('input-upload').addEventListener('change',async e=>{
   const file=e.target.files[0]; if(!file) return;
   const img=await loadImage(file);
   await registerPhoto(live.side,img);
-  if(live.side==='face') setLiveSide('profil');
+  if(live.side==='face'){
+    setLiveSide('profil');
+    voice.speak('Photo reçue. Choisissez maintenant la photo de profil.','transition-profil');
+  }
 });
 async function registerPhoto(side,img){
   state[side]={img};
