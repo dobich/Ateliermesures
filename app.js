@@ -166,6 +166,15 @@ async function startCamera(){
   }
   video.srcObject=live.stream;
   try{ await video.play(); }catch(e){ console.warn(e); }
+  // Aligner le cadre d'affichage sur le format réel de la caméra : sinon
+  // object-fit:cover recadre l'image et les points de guidage ne correspondent
+  // plus à ce que la personne voit.
+  if(video.videoWidth&&video.videoHeight){
+    const ratio=video.videoWidth/video.videoHeight, stage=document.querySelector('.stage');
+    stage.style.aspectRatio=video.videoWidth+'/'+video.videoHeight;
+    stage.style.width='min(100%, '+(72*ratio).toFixed(1)+'vh)';
+  }
+  btn.disabled=false; btn.textContent='Démarrer la caméra';
   $('live-placeholder').classList.add('hidden');
   $('btn-stop-camera').classList.remove('hidden');
   $('btn-capture-now').disabled=false;
@@ -175,7 +184,12 @@ async function startCamera(){
 }
 function stopCamera(){
   if(live.raf) cancelAnimationFrame(live.raf);
+  cancelCountdown();
   live.stream?.getTracks().forEach(t=>t.stop()); live.stream=null;
+  video.srcObject=null;
+  // Réactiver le bouton de démarrage, sinon impossible de relancer la caméra
+  // après un arrêt ou après la capture du profil.
+  const btn=$('btn-start-camera'); btn.disabled=false; btn.textContent='Démarrer la caméra';
   $('live-placeholder').classList.remove('hidden');
   $('btn-stop-camera').classList.add('hidden');
   $('btn-capture-now').disabled=true;
@@ -188,10 +202,18 @@ async function initLiveLandmarker(){
     try{ vision=await import(b+'/vision_bundle.mjs'); base=b; break; }catch(e){ console.warn('CDN KO',b,e); }
   }
   if(!vision){ $('live-status').textContent='⚠ Modèle de guidage injoignable (connexion). Le cadre reste affiché : placez-vous dedans et capturez manuellement, ou réessayez.'; drawGuide(null,false); return; }
-  const fileset=await vision.FilesetResolver.forVisionTasks(base+'/wasm');
-  live.landmarker=await vision.PoseLandmarker.createFromOptions(fileset,{
-    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},
-    runningMode:'VIDEO',numPoses:1});
+  try{
+    const fileset=await vision.FilesetResolver.forVisionTasks(base+'/wasm');
+    live.landmarker=await vision.PoseLandmarker.createFromOptions(fileset,{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},
+      runningMode:'VIDEO',numPoses:1});
+  }catch(e){
+    // Sans ce filet, un échec de téléchargement du modèle laissait l'écran
+    // bloqué sur « Chargement du modèle… » sans aucune explication.
+    console.warn('Modèle de guidage KO',e);
+    $('live-status').textContent='⚠ Guidage automatique indisponible (modèle non chargé). Placez-vous dans le cadre en pointillés et touchez « Capturer maintenant ».';
+    drawGuide(null,false); return;
+  }
   setLiveSide(live.side);
 }
 // Contrôles qualité en temps réel. Retourne {checks, allOk, landmarks}
@@ -274,9 +296,16 @@ function cancelCountdown(){
 }
 $('btn-capture-now').addEventListener('click',()=>{cancelCountdown();capturePhoto();});
 async function capturePhoto(){
+  if(!video.videoWidth||!video.videoHeight){
+    $('live-status').textContent='⚠ La caméra n\'envoie pas encore d\'image. Attendez une seconde et réessayez.';
+    return;
+  }
   const c=document.createElement('canvas');
   c.width=video.videoWidth; c.height=video.videoHeight;
-  c.getContext('2d').drawImage(video,0,0);
+  const ctx=c.getContext('2d');
+  // Même orientation que l'aperçu miroir affiché à l'écran.
+  ctx.translate(c.width,0); ctx.scale(-1,1);
+  ctx.drawImage(video,0,0);
   const img=new Image();
   await new Promise(r=>{img.onload=r;img.src=c.toDataURL('image/jpeg',0.92);});
   await registerPhoto(live.side,img);
@@ -314,7 +343,7 @@ async function initModels(){
   for(const b of ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14','https://unpkg.com/@mediapipe/tasks-vision@0.10.14']){
     try{ vision=await import(b+'/vision_bundle.mjs'); base=b; break; }catch(e){ console.warn('CDN KO',b,e); }
   }
-  if(!vision){ $('live-status').textContent='⚠ Modèle de guidage injoignable (connexion). Le cadre reste affiché : placez-vous dedans et capturez manuellement, ou réessayez.'; drawGuide(null,false); return; }
+  if(!vision) throw new Error('Modèle de détection injoignable');
   const fileset=await vision.FilesetResolver.forVisionTasks(base+'/wasm');
   poseLandmarker=await vision.PoseLandmarker.createFromOptions(fileset,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'},
