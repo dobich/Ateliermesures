@@ -496,6 +496,7 @@ function startFlow(mode) {
   $('res-actions-public').classList.toggle('hidden', !pub);
   $('res-actions-test').classList.toggle('hidden', !test);
   $('res-test-note').classList.toggle('hidden', !test);
+  $('diagnostic-box')?.classList.toggle('hidden', !(test || pub));
   $('btn-manuel').classList.toggle('hidden', pub);
   document.querySelectorAll('#table-mesures .col-tech').forEach(c => c.classList.toggle('hidden', pub));
   $('res-hint').innerHTML = test
@@ -521,6 +522,13 @@ $('btn-to-photos').addEventListener('click', () => {
   if (!t || t < 100 || t > 220) { markInvalid('f-taille'); return toast('Indiquez une taille plausible en cm (100–220). Elle sert d\'échelle pour tous les calculs.', 'error'); }
   const poids = $('f-poids').value;
   if (poids && (+poids < 25 || +poids > 250)) { markInvalid('f-poids'); return toast('Poids implausible (25–250 kg), ou laissez le champ vide.', 'error'); }
+  // Test réel du 2026-12-14 : sans poids, aucun contrôle statistique ne peut
+  // rattraper une silhouette mal lue (taille −13 cm, hanches absurdes).
+  // On insiste une fois, sans bloquer définitivement.
+  if (flowMode === 'test' && !poids && !$('f-poids').dataset.warned) {
+    $('f-poids').dataset.warned = '1'; markInvalid('f-poids');
+    return toast('Ajoutez votre poids si possible : il fiabilise fortement les tours. Touchez à nouveau Continuer pour passer sans.', 'error');
+  }
   const tel = $('f-tel').value.trim();
   if (flowMode === 'atelier' && tel && !/^[+0-9][0-9 .()-]{7,}$/.test(tel)) { markInvalid('f-tel'); return toast('Numéro de téléphone incomplet, ou laissez le champ vide.', 'error'); }
   setStep(2);
@@ -554,6 +562,8 @@ function buildFiche(statut, atelierId, origine) {
 }
 function resetFlowForm() {
   ['f-nom', 'f-tel', 'f-taille', 'f-poids', 'f-notes'].forEach(id => $(id).value = '');
+  if ($('f-sexe')) $('f-sexe').value = '';
+  delete $('f-poids').dataset.warned;
   clearPhotos(); state.mesures = null; setStep(1);
 }
 async function saveCurrent(statut) {
@@ -647,8 +657,8 @@ function setLiveSide(side){
   $('tab-face').className='btn'+(side==='face'?' primary':'');
   $('tab-profil').className='btn'+(side==='profil'?' primary':'');
   $('live-status').textContent = side==='face'
-    ? 'Face à la caméra, bras légèrement décollés du buste. Capture automatique quand tout est vert.'
-    : 'Tournez-vous de profil, bras le long du corps légèrement décollé. Capture automatique quand tout est vert.';
+    ? 'Face à la caméra, bras décollés de 20 à 30°, mains nettement loin des hanches. Capture automatique quand tout est vert.'
+    : 'Tournez-vous de profil, bras légèrement en arrière du buste, main loin du ventre. Capture automatique quand tout est vert.';
 }
 $('tab-face').addEventListener('click',()=>setLiveSide('face'));
 $('tab-profil').addEventListener('click',()=>setLiveSide('profil'));
@@ -737,18 +747,25 @@ async function initLiveLandmarker(){
 function evaluatePose(lm,side){
   const checks={corps:false,distance:false,posture:false,angle:false,stable:false};
   if(!lm) return {checks,allOk:false};
-  const nose=lm[0],shL=lm[11],shR=lm[12],wrL=lm[15],wrR=lm[16],hipL=lm[23],hipR=lm[24],ankL=lm[27],ankR=lm[28];
+  const nose=lm[0],shL=lm[11],shR=lm[12],elL=lm[13],elR=lm[14],wrL=lm[15],wrR=lm[16],hipL=lm[23],hipR=lm[24],ankL=lm[27],ankR=lm[28];
   const vis=p=>(p.visibility??1)>0.5;
   const top=Math.min(nose.y,shL.y,shR.y)-0.09, bottom=Math.max(ankL.y,ankR.y);
   const heightFrac=bottom-top;
   checks.corps = vis(nose)&&vis(ankL)&&vis(ankR)&&top>0.01&&bottom<0.995;
   checks.distance = heightFrac>0.62&&heightFrac<0.94;
   const shoulderTilt=Math.abs(shL.y-shR.y);
+  const shoulderWidth=Math.abs(shL.x-shR.x);
+  // Seuil resserré après le test réel : 0,045 de largeur d'image laissait
+  // passer des mains collées aux hanches, ensuite incluses dans la silhouette
+  // du bassin. On exige des poignets nettement hors du bassin (20-30°),
+  // proportionnellement au cadrage (largeur d'épaules dans l'image).
+  const wristGap=Math.max(0.075,shoulderWidth*0.34);
+  const elbowGap=Math.max(0.05,shoulderWidth*0.22);
   const armsAway = side==='face'
-    ? Math.abs(wrL.x-hipL.x)>0.045&&Math.abs(wrR.x-hipR.x)>0.045
+    ? Math.abs(wrL.x-hipL.x)>wristGap&&Math.abs(wrR.x-hipR.x)>wristGap
+      &&Math.abs(elL.x-shL.x)>elbowGap&&Math.abs(elR.x-shR.x)>elbowGap
     : true;
   checks.posture = shoulderTilt<0.035&&armsAway;
-  const shoulderWidth=Math.abs(shL.x-shR.x);
   checks.angle = side==='face' ? shoulderWidth>0.13 : shoulderWidth<0.085;
   return {checks,allOk:checks.corps&&checks.distance&&checks.posture&&checks.angle,lm};
 }
@@ -891,11 +908,11 @@ const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const ellipseCirc=(w,d)=>{ // circonférence approchée (Ramanujan), w=largeur, d=profondeur
   const a=w/2,b=d/2; return Math.PI*(3*(a+b)-Math.sqrt((3*a+b)*(a+3*b)));
 };
-// Largeur de silhouette (en fraction d'image) à une hauteur relative y, via le masque de segmentation.
-// On ne prend que le segment continu qui contient le centre du torse : un min/max
-// global inclurait les bras décollés du buste (consigne de capture !) et
-// gonflerait massivement les tours de poitrine et de taille.
-function silhouetteWidth(mask,yFrac,centerXFrac=0.5){
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const median=arr=>{const a=[...arr].sort((x,y)=>x-y);return a.length?a[Math.floor(a.length/2)]:null;};
+// Segment continu de silhouette contenant (ou le plus proche de) le centre du
+// torse, sur une ligne du masque. Un min/max global inclurait les bras.
+function silhouetteRun(mask,yFrac,centerXFrac=0.5){
   if(!mask) return null;
   const y=Math.min(mask.height-1,Math.max(0,Math.round(yFrac*mask.height)));
   const cx=Math.min(mask.width-1,Math.max(0,Math.round(centerXFrac*mask.width)));
@@ -912,20 +929,144 @@ function silhouetteWidth(mask,yFrac,centerXFrac=0.5){
     const bd=Math.min(Math.abs(cx-best[0]),Math.abs(cx-best[1]));
     return d<bd?r:best;
   });
-  return (run[1]-run[0]+1)/mask.width;
+  return {left:run[0]/mask.width,right:(run[1]+1)/mask.width,
+          widthFrac:(run[1]-run[0]+1)/mask.width,containsCenter:!!containing};
 }
+// Largeur de silhouette bornée par l'anatomie (landmarks) et échantillonnée
+// sur plusieurs lignes (médiane) : au niveau des hanches, les mains/avant-bras
+// fusionnent souvent avec le bassin dans le masque du segmenter « selfie »
+// (pensé pour les portraits) — test réel du 2026-12-14 : hanches à 132,7 cm.
+// Les bornes gauche/droite coupent ce qui dépasse du torse plausible.
+function boundedSilhouetteWidth(mask,yFrac,centerXFrac,leftBound=0,rightBound=1){
+  if(!mask) return null;
+  const widths=[],rawWidths=[]; let last=null;
+  for(const dy of [-0.012,-0.006,0,0.006,0.012]){
+    const run=silhouetteRun(mask,yFrac+dy,centerXFrac);
+    if(!run) continue;
+    // Un segment qui ne contient pas le centre et en est loin = un bras ou
+    // une cuisse isolée, pas le torse : on l'ignore.
+    if(!run.containsCenter&&Math.min(Math.abs(centerXFrac-run.left),Math.abs(centerXFrac-run.right))>0.035) continue;
+    const left=Math.max(run.left,leftBound), right=Math.min(run.right,rightBound);
+    if(right-left<0.02) continue;
+    widths.push(right-left); rawWidths.push(run.widthFrac);
+    last={left,right,rawLeft:run.left,rawRight:run.right};
+  }
+  if(!widths.length) return null;
+  const widthFrac=median(widths), rawWidthFrac=median(rawWidths);
+  return {widthFrac,rawWidthFrac,left:last.left,right:last.right,
+          rawLeft:last.rawLeft,rawRight:last.rawRight,
+          trimmed:rawWidthFrac-widthFrac>0.008};
+}
+function silhouetteWidth(mask,yFrac,centerXFrac=0.5){
+  const r=boundedSilhouetteWidth(mask,yFrac,centerXFrac);
+  return r?r.widthFrac:null;
+}
+// Modèle statistique de secours/contrôle (niveau 2) : ratios de circonférence
+// rapportés à la stature, base à IMC 22, pente par point d'IMC. Valeurs
+// anthropométriques moyennes larges (pas une mesure) : elles servent à
+// détecter une silhouette aberrante et à la remplacer, en confiance basse.
+function statisticalCircumferences(tailleCm,poids,sexe){
+  const s=sexe==='homme'?'homme':sexe==='femme'?'femme':'inconnu';
+  const base={femme:{poitrine:.545,taille:.440,hanches:.575},
+              homme:{poitrine:.520,taille:.475,hanches:.565},
+              inconnu:{poitrine:.530,taille:.455,hanches:.570}}[s];
+  const slope={femme:{poitrine:.0085,taille:.0100,hanches:.0080},
+               homme:{poitrine:.0070,taille:.0100,hanches:.0075},
+               inconnu:{poitrine:.0078,taille:.0100,hanches:.0078}}[s];
+  const imc=poids?poids/Math.pow(tailleCm/100,2):null;
+  const dImc=imc?clamp(imc,16,40)-22:0;
+  const out={imc:imc?Math.round(imc*10)/10:null};
+  for(const k of ['poitrine','taille','hanches']) out[k]=tailleCm*(base[k]+slope[k]*dImc);
+  return out;
+}
+// Garde-fous durs + réconciliation silhouette/statistique.
+// Test réel 2026-12-14 (homme, mètre : 90/90, pro : seat 106,3) : notre
+// silhouette donnait 92,7 / 77,4 / 132,7. Les anciennes plages par stature
+// (hanches jusqu'à 0,80×stature) laissaient passer 132,7 sans alerte.
+// Ici : plages resserrées, écart à l'estimation statistique, et rapports
+// croisés taille/poitrine, hanches/taille, hanches/poitrine. Toute valeur
+// aberrante est remplacée par l'estimation, marquée confiance basse —
+// jamais affichée telle quelle.
+function reconcileCircumferences(raw,tailleCm,poids,sexe){
+  const stats=statisticalCircumferences(tailleCm,poids,sexe);
+  const s=sexe==='homme'?'homme':sexe==='femme'?'femme':'inconnu';
+  const ABS={poitrine:[.42,.68],taille:[.34,.64],hanches:[.45,.70]};
+  const values={}, corrections=[];
+  for(const k of ['poitrine','taille','hanches']){
+    const r=raw[k], stat=stats[k];
+    const [lo,hi]=ABS[k];
+    if(!r||!(r.v>0)){
+      values[k]={v:stat,conf:'basse',src:'estimation morphologique (silhouette absente)'};
+      corrections.push(k+': silhouette absente → estimation'); continue;
+    }
+    if(r.v<tailleCm*lo||r.v>tailleCm*hi){
+      values[k]={v:stat,conf:'basse',src:'estimation morphologique (silhouette hors plage plausible)'};
+      corrections.push(k+': '+r.v.toFixed(1)+' hors plage ['+(tailleCm*lo).toFixed(0)+'-'+(tailleCm*hi).toFixed(0)+'] → estimation '+stat.toFixed(1)); continue;
+    }
+    const dev=Math.abs(r.v-stat)/stat;
+    // Avec poids, l'estimation est un vrai contrôle : écart >12 % = silhouette
+    // rejetée. Sans poids elle est plus faible : seuil 15 %, pondération moindre.
+    const rejectAt=poids?0.12:0.15;
+    if(dev>rejectAt){
+      values[k]={v:stat,conf:'basse',src:'estimation morphologique (silhouette incohérente avec '+(poids?'le poids/IMC':'la morphologie')+')'};
+      corrections.push(k+': silhouette '+r.v.toFixed(1)+' vs estimation '+stat.toFixed(1)+' (écart '+Math.round(dev*100)+' %) → estimation'); continue;
+    }
+    if(dev<=0.06){
+      const w=poids?0.85:0.90;
+      values[k]={v:r.v*w+stat*(1-w),conf:'moyenne',
+        src:'photo face+profil'+(poids?' · contrôlée par le poids':'')};
+    }else{
+      const w=poids?0.65:0.70;
+      values[k]={v:r.v*w+stat*(1-w),conf:'basse',
+        src:'photo face+profil · corrigée par estimation (écart '+Math.round(dev*100)+' %)'};
+      corrections.push(k+': écart silhouette/estimation '+Math.round(dev*100)+' % → moyenne pondérée');
+    }
+  }
+  // Rapports croisés : bornes larges mais réelles, resserrées si IMC élevé
+  // (une taille très inférieure à la poitrine n'existe pas à IMC normal+).
+  const imc=stats.imc||22;
+  const RATIO={
+    taillePoitrine:s==='femme'?[.60,1.04]:s==='homme'?[.72,1.10]:[.65,1.06],
+    hanchesTaille:s==='femme'?[.92,1.48]:s==='homme'?[.94,1.34]:[.93,1.42],
+    hanchesPoitrine:s==='femme'?[.86,1.30]:s==='homme'?[.90,1.24]:[.88,1.28]
+  };
+  if(imc>=27) RATIO.taillePoitrine[0]=Math.max(RATIO.taillePoitrine[0],s==='homme'?0.84:0.76);
+  const pairs=[['taille','poitrine',RATIO.taillePoitrine],
+               ['hanches','taille',RATIO.hanchesTaille],
+               ['hanches','poitrine',RATIO.hanchesPoitrine]];
+  for(let pass=0;pass<3;pass++){
+    let changed=false;
+    for(const [a,b,[lo,hi]] of pairs){
+      const ratio=values[a].v/values[b].v;
+      if(ratio>=lo&&ratio<=hi) continue;
+      // Le coupable est celui qui s'écarte le plus de son estimation.
+      const devA=Math.abs(Math.log(values[a].v/stats[a]));
+      const devB=Math.abs(Math.log(values[b].v/stats[b]));
+      const culprit=devA>=devB?a:b;
+      corrections.push('rapport '+a+'/'+b+'='+ratio.toFixed(2)+' hors ['+lo+'-'+hi+'] → '+culprit+' remplacée par estimation '+stats[culprit].toFixed(1));
+      values[culprit]={v:stats[culprit],conf:'basse',src:'estimation morphologique (rapport '+a+'/'+b+' implausible)'};
+      changed=true;
+    }
+    if(!changed) break;
+  }
+  return {values,stats,corrections};
+}
+let lastDiagnostic=null;
 function computeMesures(){
   const tailleCm=+$('f-taille').value, poids=+$('f-poids').value||null;
+  const sexe=$('f-sexe')?.value||'';
   const F=state.face.landmarks, P=state.profil.landmarks;
-  // Échelle par photo : hauteur nez→chevilles ≈ 93,5 % de la stature.
-  // Chaque photo a SA propre échelle : la personne n'est pas forcément à la
-  // même distance de la caméra de face et de profil, réutiliser l'échelle de
-  // face pour la profondeur du profil faussait toutes les circonférences.
+  // Échelle par photo. Facteur corrigé après le test réel : la distance
+  // nez/oreille→chevilles vaut ≈ 90,5 % de la stature (sommet du crâne
+  // ≈ 6,5 % au-dessus du nez, malléole ≈ 4 % au-dessus du sol), pas 93,5 %
+  // qui gonflait toutes les mesures de ~3 %. Chaque photo a SA propre
+  // échelle (distance caméra différente de face et de profil).
+  const SCALE_FACTOR=0.905;
   const scaleFor=(lm,img)=>{
-    const topY=Math.min(lm[0].y, lm[7]?.y??lm[0].y), ankleY=(lm[27].y+lm[28].y)/2;
+    const topY=Math.min(lm[0].y, lm[7]?.y??lm[0].y, lm[8]?.y??lm[0].y), ankleY=(lm[27].y+lm[28].y)/2;
     const bodyFrac=Math.max(.3,ankleY-topY);
-    return { cmPerFrac:(tailleCm*0.935)/bodyFrac,
-             aspect:img.naturalWidth/img.naturalHeight };
+    return { cmPerFrac:(tailleCm*SCALE_FACTOR)/bodyFrac, facteur:SCALE_FACTOR,
+             aspect:img.naturalWidth/img.naturalHeight, topY, ankleY, bodyFrac };
   };
   const sF=scaleFor(F,state.face.img), sP=scaleFor(P,state.profil.img);
   const dCm=(a,b)=>dist({x:a.x*sF.aspect,y:a.y},{x:b.x*sF.aspect,y:b.y})*sF.cmPerFrac;
@@ -933,32 +1074,87 @@ function computeMesures(){
   const m=(label,valeur,confiance,source)=>({label,valeur:valeur?round(valeur):null,confiance,source});
 
   const shoulderMid=mid(F[11],F[12]), hipMid=mid(F[23],F[24]);
-  // Niveaux de mesure calculés sur chaque photo (cadrages différents possibles),
-  // avec le centre du torse pour isoler le segment du buste dans le masque.
   const levelPoint=(lm,t)=>{
     const s=mid(lm[11],lm[12]), h=mid(lm[23],lm[24]);
     return { y:s.y+(h.y-s.y)*t, x:s.x+(h.x-s.x)*t };
   };
-  const LEVELS={ poitrine:0.28, taille:0.62, hanches:1 };
-  // Plages de plausibilité (circonférence / stature) : hors plage, la
-  // silhouette est suspecte (bras collés, vêtement ample, masque raté) et on
-  // préfère l'estimation morphologique, signalée en confiance basse.
-  const PLAUSIBLE={ poitrine:[0.40,0.75], taille:[0.30,0.68], hanches:[0.43,0.80] };
-  const circ=(lvl,fallbackRatio)=>{
-    const pF=levelPoint(F,LEVELS[lvl]), pP=levelPoint(P,LEVELS[lvl]);
-    const wF=silhouetteWidth(state.face.mask,pF.y,pF.x);
-    const wP=silhouetteWidth(state.profil.mask,pP.y,pP.x);
-    if(wF&&wP){
-      const v=ellipseCirc(wF*sF.aspect*sF.cmPerFrac,wP*sP.aspect*sP.cmPerFrac);
-      const [lo,hi]=PLAUSIBLE[lvl];
-      if(v>=tailleCm*lo&&v<=tailleCm*hi) return {v,conf:'moyenne',src:'photo face+profil'};
+  // Bornes anatomiques de la largeur de face : demi-largeur maximale du torse
+  // déduite des landmarks épaules/hanches, + coupure au bord interne des
+  // bras/mains proches du niveau mesuré (le masque les fusionne au bassin).
+  const faceBounds=(lvl,p)=>{
+    const shoulderW=Math.abs(F[11].x-F[12].x), hipW=Math.abs(F[23].x-F[24].x);
+    const maxHalf={poitrine:Math.max(shoulderW*.50,hipW*.88),
+                   taille:Math.max(hipW*.80,shoulderW*.43),
+                   hanches:Math.max(hipW*.90,shoulderW*.50)}[lvl];
+    let left=p.x-maxHalf, right=p.x+maxHalf;
+    for(const i of [13,14,15,16]){
+      const a=F[i];
+      if(Math.abs(a.y-p.y)>0.10) continue;
+      if(a.x<p.x-maxHalf*.55) left=Math.max(left,a.x+0.018);
+      if(a.x>p.x+maxHalf*.55) right=Math.min(right,a.x-0.018);
     }
-    // Repli niveau 2 : ratio anthropométrique moyen rapporté à la stature, ajusté par l'IMC si poids connu.
-    let ratio=fallbackRatio;
-    if(poids){const imc=poids/Math.pow(tailleCm/100,2); ratio*=Math.max(.82,Math.min(1.35,0.72+imc*0.013));}
-    return {v:tailleCm*ratio,conf:'basse',src:'estimation morphologique'};
+    return {left,right,maxHalf};
   };
-  const poitrine=circ('poitrine',0.545), tailleM=circ('taille',0.455), hanches=circ('hanches',0.585);
+  // Bornes de profondeur profil : la profondeur du torse ne dépasse pas
+  // ~0,86-0,96× sa largeur de face ; un bras le long du corps gonfle le
+  // masque au-delà. Coupure aussi au bord interne du poignet s'il est
+  // nettement devant/derrière le torse.
+  const profilBounds=(lvl,p,largeurFaceCm)=>{
+    const capRatio={poitrine:.86,taille:.92,hanches:.96}[lvl];
+    const maxHalf=largeurFaceCm? (largeurFaceCm*capRatio/2)/(sP.aspect*sP.cmPerFrac) : 0.16;
+    let left=p.x-maxHalf, right=p.x+maxHalf;
+    for(const i of [15,16]){
+      const a=P[i];
+      if(Math.abs(a.y-p.y)>0.10) continue;
+      if(a.x<p.x-0.055) left=Math.max(left,a.x+0.018);
+      if(a.x>p.x+0.055) right=Math.min(right,a.x-0.018);
+    }
+    return {left,right,maxHalf};
+  };
+  const measureCandidate=(lvl,t)=>{
+    const pF=levelPoint(F,t), pP=levelPoint(P,t);
+    const bF=faceBounds(lvl,pF);
+    const silF=boundedSilhouetteWidth(state.face.mask,pF.y,pF.x,bF.left,bF.right);
+    const largeurFaceCm=silF?silF.widthFrac*sF.aspect*sF.cmPerFrac:null;
+    const bP=profilBounds(lvl,pP,largeurFaceCm);
+    const silP=boundedSilhouetteWidth(state.profil.mask,pP.y,pP.x,bP.left,bP.right);
+    const profondeurProfilCm=silP?silP.widthFrac*sP.aspect*sP.cmPerFrac:null;
+    return { t, niveauFace:pF, niveauProfil:pP,
+      largeurFaceCm, profondeurProfilCm,
+      largeurFaceBruteCm:silF?silF.rawWidthFrac*sF.aspect*sF.cmPerFrac:null,
+      profondeurProfilBruteCm:silP?silP.rawWidthFrac*sP.aspect*sP.cmPerFrac:null,
+      silhouetteFaceCoupee:!!silF?.trimmed, silhouetteProfilCoupee:!!silP?.trimmed,
+      bornesFace:bF, bornesProfil:bP,
+      circonferenceCm:(largeurFaceCm&&profondeurProfilCm)?ellipseCirc(largeurFaceCm,profondeurProfilCm):null };
+  };
+  // Niveaux échantillonnés entre épaules (t=0) et hanches (t=1) :
+  // poitrine = médiane (robustesse), taille = point le plus étroit entre
+  // côtes et hanches, hanches = maximum autour du bassin/siège.
+  const LEVEL_CANDIDATES={poitrine:[.24,.30,.36],taille:[.54,.60,.66],hanches:[.94,1.00,1.06]};
+  const diagNiveaux={}, rawCirc={};
+  for(const lvl of ['poitrine','taille','hanches']){
+    const cands=LEVEL_CANDIDATES[lvl].map(t=>measureCandidate(lvl,t)).filter(c=>c.circonferenceCm);
+    let chosen=null;
+    if(cands.length){
+      const sorted=[...cands].sort((a,b)=>a.circonferenceCm-b.circonferenceCm);
+      chosen=lvl==='taille'?sorted[0]:lvl==='hanches'?sorted[sorted.length-1]:sorted[Math.floor(sorted.length/2)];
+    }
+    rawCirc[lvl]=chosen?{v:chosen.circonferenceCm,conf:'moyenne',src:'photo face+profil'}:null;
+    diagNiveaux[lvl]={candidats:cands,niveauRetenu:chosen?.t??null,
+      largeurFaceCm:chosen?.largeurFaceCm??null,
+      profondeurProfilCm:chosen?.profondeurProfilCm??null,
+      circonferenceSilhouetteCm:chosen?.circonferenceCm??null,retenue:null};
+  }
+  const reconciled=reconcileCircumferences(rawCirc,tailleCm,poids,sexe);
+  for(const lvl of ['poitrine','taille','hanches']){
+    diagNiveaux[lvl].estimationStatistiqueCm=reconciled.stats[lvl];
+    diagNiveaux[lvl].retenue=reconciled.values[lvl].src;
+    diagNiveaux[lvl].valeurFinaleCm=reconciled.values[lvl].v;
+  }
+  const poitrine=reconciled.values.poitrine, tailleM=reconciled.values.taille, hanches=reconciled.values.hanches;
+  const imc=reconciled.stats.imc||22;
+  const couRatio=(sexe==='homme'?0.215:sexe==='femme'?0.190:0.202)+0.0015*(clamp(imc,16,40)-22);
+  const brasRatio=sexe==='homme'?0.35:sexe==='femme'?0.32:0.335;
   const coupeVal=flowMode==='test'?'normal':flowMode==='public'?(publicAtelier?.settings?.aisanceDefaut||'normal'):$('f-coupe').value;
   const coupeFactor={'ajuste':0,'normal':2,'fluide':5,'tres-ample':9}[coupeVal]??2;
 
@@ -966,12 +1162,12 @@ function computeMesures(){
     m('Tour de poitrine',poitrine.v,poitrine.conf,poitrine.src),
     m('Tour de taille',tailleM.v,tailleM.conf,tailleM.src),
     m('Tour de hanches',hanches.v,hanches.conf,hanches.src),
-    m('Largeur d\'épaules',dCm(F[11],F[12])*1.06,'haute','points du corps'),
+    m('Largeur d\'épaules',dCm(F[11],F[12])*1.12,'haute','points du corps'),
     m('Longueur de manche',(dCm(F[11],F[13])+dCm(F[13],F[15])+dCm(F[12],F[14])+dCm(F[14],F[16]))/2,'haute','points du corps'),
     m('Longueur dos',dCm(shoulderMid,hipMid)*0.92,'moyenne','points du corps'),
     m('Entrejambe',(dCm(F[23],F[25])+dCm(F[25],F[27])+dCm(F[24],F[26])+dCm(F[26],F[28]))/2*0.94,'haute','points du corps'),
-    m('Tour de cou',tailleCm*0.205,'basse','estimation'),
-    m('Tour de bras',poitrine.v*0.31,'basse','estimation'),
+    m('Tour de cou',tailleCm*couRatio,'basse','estimation'),
+    m('Tour de bras',poitrine.v*brasRatio,'basse','estimation'),
     m('Aisance de coupe conseillée (cm à ajouter)',coupeFactor,'haute','préférence cliente'),
     m('Hauteur totale',tailleCm,'haute','déclarée')
   ];
@@ -987,12 +1183,49 @@ function computeMesures(){
     }
   }
   const demandees=calAtelier?.settings?.mesures;
+  // Diagnostic sans photo : de quoi rejouer le calcul hors ligne et voir
+  // exactement où il déraille (échelle, silhouette, repli morphologique).
+  // Il ne vit qu'en mémoire et n'est copié que si l'utilisateur le demande.
+  const pts=lm=>lm.map(p=>({x:Math.round(p.x*10000)/10000,y:Math.round(p.y*10000)/10000,
+    v:p.visibility!=null?Math.round(p.visibility*100)/100:null}));
+  lastDiagnostic={
+    type:'ateliermesures-diagnostic',version:2,date:new Date().toISOString(),
+    tailleDeclareeCm:tailleCm,poidsKg:poids,sexe:sexe||null,imc:reconciled.stats.imc,corrections:reconciled.corrections,
+    images:{
+      face:{largeur:state.face.img.naturalWidth,hauteur:state.face.img.naturalHeight,
+        masque:state.face.mask?{largeur:state.face.mask.width,hauteur:state.face.mask.height}:null},
+      profil:{largeur:state.profil.img.naturalWidth,hauteur:state.profil.img.naturalHeight,
+        masque:state.profil.mask?{largeur:state.profil.mask.width,hauteur:state.profil.mask.height}:null}
+    },
+    echelles:{face:sF,profil:sP},
+    niveaux:diagNiveaux,
+    pointsFace:pts(F),pointsProfil:pts(P),
+    mesures:toutes
+  };
   return demandees? toutes.filter(x=>demandees.includes(x.label)||x.label.startsWith('Aisance')||x.label==='Hauteur totale') : toutes;
 }
 
+// Surface de test du moteur (aucune donnée, fonctions pures uniquement).
+window.AtelierMesuresEngine={ellipseCirc,boundedSilhouetteWidth,statisticalCircumferences,
+  reconcileCircumferences,evaluatePose};
 $('btn-analyser').addEventListener('click',()=>{
   try{ state.mesures=computeMesures(); showResultats(); }
   catch(e){ console.error(e); alert('Calcul impossible avec ces photos. Reprenez-les ou passez en saisie manuelle.'); }
+});
+$('btn-copy-diagnostic')?.addEventListener('click',async()=>{
+  const feedback=$('diagnostic-feedback'), zone=$('diagnostic-text');
+  if(!lastDiagnostic){ feedback.textContent='Aucun diagnostic disponible pour ce calcul.'; return; }
+  const texte=JSON.stringify(lastDiagnostic,null,1);
+  try{
+    await navigator.clipboard.writeText(texte);
+    zone.classList.add('hidden');
+    feedback.textContent='Diagnostic copié — collez-le dans votre message. Il ne contient aucune photo.';
+  }catch(e){
+    // Presse-papiers refusé (contexte non sécurisé, permission) : on affiche
+    // le texte pour une copie manuelle plutôt que de perdre le diagnostic.
+    zone.value=texte; zone.classList.remove('hidden'); zone.focus(); zone.select();
+    feedback.textContent='Copie automatique impossible : le diagnostic est affiché ci-dessus, copiez-le manuellement.';
+  }
 });
 $('btn-manuel').addEventListener('click',()=>{
   const tailleCm=+$('f-taille').value;

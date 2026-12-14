@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214-v6-premium">
+<link rel="stylesheet" href="style.css?v=20261214-v8-moteur">
 </head>
 <body>
 <header class="topbar" id="topbar">
@@ -435,7 +435,15 @@
         <label><span id="label-nom">Nom de la cliente *</span><input id="f-nom" required placeholder="Ex. Sara Benali"></label>
         <label id="wrap-tel">Téléphone / WhatsApp<input id="f-tel" placeholder="06 …"></label>
         <label>Votre taille (cm) *<input id="f-taille" type="number" min="100" max="220" placeholder="165"></label>
-        <label>Poids (kg, optionnel)<input id="f-poids" type="number" min="30" max="200" placeholder="62"></label>
+        <label>Poids (kg) — fortement recommandé<input id="f-poids" type="number" min="30" max="200" placeholder="Ex. 68" aria-describedby="poids-hint"><span class="hint" id="poids-hint">Optionnel, mais il fiabilise beaucoup les tours : il permet de détecter et corriger une silhouette mal lue.</span></label>
+        <label>Morphologie — recommandée
+          <select id="f-sexe">
+            <option value="">Non précisée</option>
+            <option value="femme">Femme</option>
+            <option value="homme">Homme</option>
+          </select>
+          <span class="hint">Sert uniquement au contrôle de plausibilité des tours, sur cet appareil.</span>
+        </label>
         <label>Pièce à confectionner
           <select id="f-piece">
             <option>Robe</option><option>Abaya</option><option>Costume</option><option>Chemise</option>
@@ -458,7 +466,7 @@
         Seules les mesures (des chiffres) sont transmises à l'atelier.
       </div>
       <div class="conseils">
-        <strong>Pour des mesures fiables :</strong> vêtements près du corps, pieds nus ou chaussettes, bras légèrement décollés du buste,
+        <strong>Pour des mesures fiables :</strong> vêtements près du corps, pieds nus ou chaussettes, bras décollés du buste de 20 à 30° (mains nettement loin des hanches),
         téléphone à hauteur de hanche, corps entier visible, bonne lumière, fond dégagé.
       </div>
       <div class="capture-live">
@@ -519,6 +527,16 @@
         <thead><tr><th>Mesure</th><th>Valeur (cm)</th><th class="col-tech">Confiance</th><th class="col-tech col-source">Source</th></tr></thead>
         <tbody></tbody>
       </table>
+      <div id="diagnostic-box" class="hidden">
+        <p class="hint">Si les chiffres vous semblent faux, copiez le diagnostic et envoyez-le à la personne
+        qui vous a donné ce lien : il contient les points du corps détectés, les largeurs de silhouette, les échelles
+        et la source de chaque mesure — <strong>aucune photo</strong>. Rien n'est copié ni envoyé sans votre geste.</p>
+        <div class="row">
+          <button id="btn-copy-diagnostic" class="btn big" type="button">Copier le diagnostic (sans photo)</button>
+        </div>
+        <textarea id="diagnostic-text" rows="6" readonly class="hidden" aria-label="Diagnostic de calcul, sans photo"></textarea>
+        <p class="hint" id="diagnostic-feedback"></p>
+      </div>
       <div class="row" id="res-actions-atelier">
         <button id="btn-back-photos" class="btn ghost">← Refaire les photos</button>
         <button id="btn-save" class="btn primary big">Enregistrer la fiche</button>
@@ -587,6 +605,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="app.js?v=20261214-v6-premium"></script>
+<script type="module" src="app.js?v=20261214-v8-moteur"></script>
 </body>
 </html>
