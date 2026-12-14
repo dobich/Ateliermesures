@@ -70,24 +70,41 @@
         <strong>Pour des mesures fiables :</strong> vêtements près du corps, pieds nus ou chaussettes, bras légèrement décollés du buste,
         téléphone à hauteur de hanche, corps entier visible, bonne lumière, fond dégagé. Le visage peut être flouté avant envoi.
       </div>
-      <div class="grid2">
-        <div class="capture">
-          <h3>Photo de face *</h3>
-          <img id="preview-face" class="preview hidden" alt="Photo de face">
-          <canvas id="canvas-face" class="preview hidden"></canvas>
-          <label class="btn file">📷 Prendre / choisir la photo de face
-            <input id="input-face" type="file" accept="image/*" capture="environment" hidden>
-          </label>
-          <p class="hint" id="status-face">En attente de photo</p>
+      <div class="capture-live">
+        <div class="live-head">
+          <h3 id="live-title">Étape photo 1/2 — De face</h3>
+          <div class="live-tabs">
+            <button id="tab-face" class="btn primary">1 · Face</button>
+            <button id="tab-profil" class="btn">2 · Profil</button>
+          </div>
         </div>
-        <div class="capture">
-          <h3>Photo de profil *</h3>
-          <img id="preview-profil" class="preview hidden" alt="Photo de profil">
-          <canvas id="canvas-profil" class="preview hidden"></canvas>
-          <label class="btn file">📷 Prendre / choisir la photo de profil
-            <input id="input-profil" type="file" accept="image/*" capture="environment" hidden>
+        <div class="stage">
+          <video id="live-video" autoplay playsinline muted></video>
+          <canvas id="live-overlay"></canvas>
+          <div id="live-countdown" class="countdown hidden">3</div>
+          <div id="live-placeholder" class="placeholder">
+            <p>📷 La caméra guide la prise de vue en direct.<br>Posez le téléphone à hauteur de hanche, reculez jusqu'à voir votre corps entier dans le cadre.</p>
+            <button id="btn-start-camera" class="btn primary big">Démarrer la caméra</button>
+          </div>
+        </div>
+        <ul id="live-checks" class="checks">
+          <li data-check="corps">Corps entier visible</li>
+          <li data-check="distance">Bonne distance</li>
+          <li data-check="posture">Posture droite, bras décollés</li>
+          <li data-check="angle">Bon angle (face / profil)</li>
+          <li data-check="stable">Ne bougez plus…</li>
+        </ul>
+        <p id="live-status" class="hint">La photo se prend automatiquement quand tous les voyants sont verts.</p>
+        <div class="row">
+          <button id="btn-capture-now" class="btn" disabled>Capturer maintenant</button>
+          <button id="btn-stop-camera" class="btn ghost hidden">Arrêter la caméra</button>
+          <label class="btn ghost file-small">Ou choisir une photo existante
+            <input id="input-upload" type="file" accept="image/*" hidden>
           </label>
-          <p class="hint" id="status-profil">En attente de photo</p>
+        </div>
+        <div class="grid2 thumbs">
+          <div><h4>Face <span id="thumb-face-status" class="hint">— en attente</span></h4><img id="thumb-face" class="preview hidden" alt="Photo de face capturée"></div>
+          <div><h4>Profil <span id="thumb-profil-status" class="hint">— en attente</span></h4><img id="thumb-profil" class="preview hidden" alt="Photo de profil capturée"></div>
         </div>
       </div>
       <p id="analyse-status" class="hint"></p>

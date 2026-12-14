@@ -120,47 +120,183 @@ $('btn-to-photos').addEventListener('click',()=>{
 $('btn-back-cliente').addEventListener('click',()=>setStep(1));
 $('btn-back-photos').addEventListener('click',()=>setStep(2));
 
-for(const side of ['face','profil']){
-  $('input-'+side).addEventListener('change',async e=>{
-    const file=e.target.files[0]; if(!file) return;
-    const img=await loadImage(file);
-    state[side]={img};
-    const prev=$('preview-'+side); prev.src=img.src; prev.classList.remove('hidden');
-    $('canvas-'+side).classList.add('hidden');
-    $('status-'+side).textContent='Photo reçue, analyse des points du corps…';
-    try{
-      const res=await analyzePhoto(img);
-      state[side].landmarks=res.landmarks; state[side].mask=res.mask;
-      drawOverlay(side,img,res.landmarks);
-      $('status-'+side).textContent = res.landmarks
-        ? '✓ Corps détecté, points repérés. Vérifiez que le corps entier est visible.'
-        : '⚠ Corps non détecté : reprenez la photo, corps entier visible, bonne lumière.';
-    }catch(err){
-      console.error(err);
-      $('status-'+side).textContent='⚠ Analyse impossible (modèle non chargé, connexion ?). Vous pouvez passer en saisie manuelle.';
+// ---------- Capture caméra live guidée ----------
+const live={side:'face',stream:null,landmarker:null,raf:null,stableSince:0,counting:false,lastTs:0};
+const video=$('live-video'), overlay=$('live-overlay');
+
+function setLiveSide(side){
+  live.side=side; live.stableSince=0;
+  $('live-title').textContent = side==='face' ? 'Étape photo 1/2 — De face' : 'Étape photo 2/2 — De profil';
+  $('tab-face').className='btn'+(side==='face'?' primary':'');
+  $('tab-profil').className='btn'+(side==='profil'?' primary':'');
+  $('live-status').textContent = side==='face'
+    ? 'Face à la caméra, bras légèrement décollés du buste. Capture automatique quand tout est vert.'
+    : 'Tournez-vous de profil, bras le long du corps légèrement décollé. Capture automatique quand tout est vert.';
+}
+$('tab-face').addEventListener('click',()=>setLiveSide('face'));
+$('tab-profil').addEventListener('click',()=>setLiveSide('profil'));
+
+$('btn-start-camera').addEventListener('click',startCamera);
+$('btn-stop-camera').addEventListener('click',stopCamera);
+async function startCamera(){
+  try{
+    live.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:1707}},audio:false});
+  }catch(e){
+    try{ live.stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false}); }
+    catch(e2){ $('live-status').textContent='⚠ Caméra refusée ou indisponible. Autorisez la caméra dans le navigateur, ou choisissez une photo existante.'; return; }
+  }
+  video.srcObject=live.stream;
+  await video.play();
+  $('live-placeholder').classList.add('hidden');
+  $('btn-stop-camera').classList.remove('hidden');
+  $('btn-capture-now').disabled=false;
+  drawGuide(null,false);
+  initLiveLandmarker();
+  liveLoop();
+}
+function stopCamera(){
+  if(live.raf) cancelAnimationFrame(live.raf);
+  live.stream?.getTracks().forEach(t=>t.stop()); live.stream=null;
+  $('live-placeholder').classList.remove('hidden');
+  $('btn-stop-camera').classList.add('hidden');
+  $('btn-capture-now').disabled=true;
+}
+async function initLiveLandmarker(){
+  if(live.landmarker) return;
+  $('live-status').textContent='Chargement du modèle de guidage…';
+  let vision=null,base=null;
+  for(const b of ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14','https://unpkg.com/@mediapipe/tasks-vision@0.10.14']){
+    try{ vision=await import(b+'/vision_bundle.mjs'); base=b; break; }catch(e){ console.warn('CDN KO',b,e); }
+  }
+  if(!vision){ $('live-status').textContent='⚠ Modèle de guidage injoignable (connexion). Le cadre reste affiché : placez-vous dedans et capturez manuellement, ou réessayez.'; drawGuide(null,false); return; }
+  const fileset=await vision.FilesetResolver.forVisionTasks(base+'/wasm');
+  live.landmarker=await vision.PoseLandmarker.createFromOptions(fileset,{
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},
+    runningMode:'VIDEO',numPoses:1});
+  setLiveSide(live.side);
+}
+// Contrôles qualité en temps réel. Retourne {checks, allOk, landmarks}
+function evaluatePose(lm,side){
+  const checks={corps:false,distance:false,posture:false,angle:false,stable:false};
+  if(!lm) return {checks,allOk:false};
+  const nose=lm[0],shL=lm[11],shR=lm[12],wrL=lm[15],wrR=lm[16],hipL=lm[23],hipR=lm[24],ankL=lm[27],ankR=lm[28];
+  const vis=p=>(p.visibility??1)>0.5;
+  const top=Math.min(nose.y,shL.y,shR.y)-0.09, bottom=Math.max(ankL.y,ankR.y);
+  const heightFrac=bottom-top;
+  checks.corps = vis(nose)&&vis(ankL)&&vis(ankR)&&top>0.01&&bottom<0.995;
+  checks.distance = heightFrac>0.62&&heightFrac<0.94;
+  const shoulderTilt=Math.abs(shL.y-shR.y);
+  const armsAway = side==='face'
+    ? Math.abs(wrL.x-hipL.x)>0.045&&Math.abs(wrR.x-hipR.x)>0.045
+    : true;
+  checks.posture = shoulderTilt<0.035&&armsAway;
+  const shoulderWidth=Math.abs(shL.x-shR.x);
+  checks.angle = side==='face' ? shoulderWidth>0.13 : shoulderWidth<0.085;
+  return {checks,allOk:checks.corps&&checks.distance&&checks.posture&&checks.angle,lm};
+}
+function drawGuide(lm,allOk){
+  const w=overlay.width=video.videoWidth||720, h=overlay.height=video.videoHeight||960;
+  const ctx=overlay.getContext('2d'); ctx.clearRect(0,0,w,h);
+  // Cadre silhouette cible
+  ctx.strokeStyle=allOk?'#2ecc71':'rgba(255,210,63,.9)'; ctx.lineWidth=Math.max(3,w*0.006);
+  ctx.setLineDash([18,12]);
+  const cx=w/2, top=h*0.04, bottom=h*0.97, halfW=w*0.30;
+  ctx.beginPath();
+  ctx.ellipse(cx,top+h*0.055,w*0.085,h*0.055,0,0,7); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx-halfW*0.55,top+h*0.13);
+  ctx.quadraticCurveTo(cx-halfW,top+h*0.30,cx-halfW*0.72,top+h*0.52);
+  ctx.quadraticCurveTo(cx-halfW*0.85,top+h*0.72,cx-halfW*0.55,bottom);
+  ctx.lineTo(cx-halfW*0.12,bottom);
+  ctx.lineTo(cx,top+h*0.60);
+  ctx.lineTo(cx+halfW*0.12,bottom);
+  ctx.lineTo(cx+halfW*0.55,bottom);
+  ctx.quadraticCurveTo(cx+halfW*0.85,top+h*0.72,cx+halfW*0.72,top+h*0.52);
+  ctx.quadraticCurveTo(cx+halfW,top+h*0.30,cx+halfW*0.55,top+h*0.13);
+  ctx.stroke(); ctx.setLineDash([]);
+  if(lm){ ctx.fillStyle=allOk?'#2ecc71':'#ffd23f';
+    for(const p of lm){ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(3,w*0.007),0,7);ctx.fill();} }
+}
+function liveLoop(){
+  if(!live.stream) return;
+  const now=performance.now();
+  if(!live.landmarker&&video.readyState>=2&&now-live.lastTs>500){ live.lastTs=now; drawGuide(null,false); }
+  if(live.landmarker&&video.readyState>=2&&now-live.lastTs>90){
+    live.lastTs=now;
+    let lm=null;
+    try{ lm=live.landmarker.detectForVideo(video,now).landmarks?.[0]||null; }catch(e){}
+    const {checks,allOk}=evaluatePose(lm,live.side);
+    if(allOk){ if(!live.stableSince) live.stableSince=now; }
+    else live.stableSince=0;
+    checks.stable = live.stableSince && (now-live.stableSince>600);
+    for(const [k,v] of Object.entries(checks)){
+      const li=document.querySelector(`[data-check="${k}"]`);
+      li.className=v?'ok':(lm?'ko':'');
     }
-    $('btn-analyser').disabled=!(state.face?.landmarks&&state.profil?.landmarks);
-  });
+    drawGuide(lm,allOk&&checks.stable);
+    if(checks.stable&&!live.counting) startCountdown();
+    if(!allOk&&live.counting) cancelCountdown();
+  }
+  live.raf=requestAnimationFrame(liveLoop);
+}
+function startCountdown(){
+  live.counting=true;
+  const el=$('live-countdown'); el.classList.remove('hidden');
+  let n=3; el.textContent=n;
+  live.countTimer=setInterval(()=>{
+    n--;
+    if(n<=0){ clearInterval(live.countTimer); el.classList.add('hidden'); live.counting=false; capturePhoto(); }
+    else el.textContent=n;
+  },700);
+}
+function cancelCountdown(){
+  clearInterval(live.countTimer); live.counting=false;
+  $('live-countdown').classList.add('hidden');
+}
+$('btn-capture-now').addEventListener('click',()=>{cancelCountdown();capturePhoto();});
+async function capturePhoto(){
+  const c=document.createElement('canvas');
+  c.width=video.videoWidth; c.height=video.videoHeight;
+  c.getContext('2d').drawImage(video,0,0);
+  const img=new Image();
+  await new Promise(r=>{img.onload=r;img.src=c.toDataURL('image/jpeg',0.92);});
+  await registerPhoto(live.side,img);
+  if(live.side==='face'){ setLiveSide('profil'); }
+  else { stopCamera(); $('live-status').textContent='✓ Deux photos capturées. Vous pouvez calculer les mesures.'; }
+}
+$('input-upload').addEventListener('change',async e=>{
+  const file=e.target.files[0]; if(!file) return;
+  const img=await loadImage(file);
+  await registerPhoto(live.side,img);
+  if(live.side==='face') setLiveSide('profil');
+});
+async function registerPhoto(side,img){
+  state[side]={img};
+  const thumb=$('thumb-'+side); thumb.src=img.src; thumb.classList.remove('hidden');
+  $('thumb-'+side+'-status').textContent='— analyse…';
+  try{
+    const res=await analyzePhoto(img);
+    state[side].landmarks=res.landmarks; state[side].mask=res.mask;
+    $('thumb-'+side+'-status').textContent=res.landmarks?'— ✓ corps détecté':'— ⚠ corps non détecté, reprenez la photo';
+  }catch(err){
+    console.error(err);
+    $('thumb-'+side+'-status').textContent='— ⚠ analyse impossible (connexion ?)';
+  }
+  $('btn-analyser').disabled=!(state.face?.landmarks&&state.profil?.landmarks);
 }
 function loadImage(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>res(img);img.onerror=rej;img.src=URL.createObjectURL(file)})}
-function drawOverlay(side,img,landmarks){
-  if(!landmarks) return;
-  const c=$('canvas-'+side), ctx=c.getContext('2d');
-  const scale=Math.min(1,720/img.naturalWidth);
-  c.width=img.naturalWidth*scale; c.height=img.naturalHeight*scale;
-  ctx.drawImage(img,0,0,c.width,c.height);
-  ctx.fillStyle='#ffd23f';
-  for(const p of landmarks){ctx.beginPath();ctx.arc(p.x*c.width,p.y*c.height,4,0,7);ctx.fill()}
-  c.classList.remove('hidden'); $('preview-'+side).classList.add('hidden');
-}
 
 // ---------- MediaPipe (chargé à la demande depuis le CDN officiel) ----------
 let poseLandmarker=null, segmenter=null;
 async function initModels(){
   if(poseLandmarker) return;
   $('analyse-status').textContent='Chargement du modèle de détection (une seule fois)…';
-  const vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
-  const fileset=await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  let vision=null,base=null;
+  for(const b of ['https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14','https://unpkg.com/@mediapipe/tasks-vision@0.10.14']){
+    try{ vision=await import(b+'/vision_bundle.mjs'); base=b; break; }catch(e){ console.warn('CDN KO',b,e); }
+  }
+  if(!vision){ $('live-status').textContent='⚠ Modèle de guidage injoignable (connexion). Le cadre reste affiché : placez-vous dedans et capturez manuellement, ou réessayez.'; drawGuide(null,false); return; }
+  const fileset=await vision.FilesetResolver.forVisionTasks(base+'/wasm');
   poseLandmarker=await vision.PoseLandmarker.createFromOptions(fileset,{
     baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'},
     runningMode:'IMAGE',numPoses:1});
