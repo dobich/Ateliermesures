@@ -757,7 +757,7 @@ function drawGuide(lm,allOk){
   const ctx=overlay.getContext('2d'); ctx.clearRect(0,0,w,h);
   // Cadre silhouette cible
   ctx.strokeStyle=allOk?'#2ecc71':'rgba(255,210,63,.9)'; ctx.lineWidth=Math.max(3,w*0.006);
-  ctx.setLineDash([18,12]);
+  ctx.setLineDash([18,12]); ctx.lineDashOffset=-(performance.now()/28)%30;
   const cx=w/2, top=h*0.04, bottom=h*0.97, halfW=w*0.30;
   ctx.beginPath();
   ctx.ellipse(cx,top+h*0.055,w*0.085,h*0.055,0,0,7); ctx.stroke();
@@ -1397,3 +1397,36 @@ async function detectBackend() {
     else Session.clear();
   } catch { /* session absente */ }
 }
+
+
+// ===== v6 premium : révélations au scroll + compteurs animés =====
+(function premiumFx(){
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const revealEls = document.querySelectorAll('.reveal');
+  const counters = document.querySelectorAll('[data-count]');
+  function animateCount(el){
+    const target = Number(el.dataset.count||0);
+    if(reduced || target===0){ el.textContent = target; return; }
+    const t0 = performance.now(), dur = 1100;
+    (function tick(now){
+      const p = Math.min(1,(now-t0)/dur);
+      el.textContent = Math.round(target*(1-Math.pow(1-p,3)));
+      if(p<1) requestAnimationFrame(tick);
+    })(t0);
+  }
+  if(!('IntersectionObserver' in window) || reduced){
+    revealEls.forEach(el=>el.classList.add('visible'));
+    counters.forEach(animateCount);
+    return;
+  }
+  const io = new IntersectionObserver(entries=>{
+    for(const e of entries){
+      if(e.isIntersecting){
+        e.target.classList.add('visible');
+        e.target.querySelectorAll?.('[data-count]').forEach(animateCount);
+        io.unobserve(e.target);
+      }
+    }
+  },{threshold:.12});
+  revealEls.forEach(el=>io.observe(el));
+})();

@@ -9,7 +9,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=20261214-v5-test">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261214-v6-premium">
 </head>
 <body>
 <header class="topbar" id="topbar">
@@ -27,6 +30,7 @@
   <!-- ============ ACCUEIL PUBLIC ============ -->
   <section id="view-landing" class="view">
     <div class="hero">
+      <div class="hero-copy reveal">
       <p class="hero-eyebrow">Pour ateliers de sur-mesure, robes, abayas, costumes, mariage</p>
       <h1>Les mesures de vos clientes, sans qu'elles se déplacent</h1>
       <p class="lead">Envoyez un lien. Votre cliente prend deux photos guidées par la caméra de son téléphone.
@@ -46,10 +50,22 @@
         effacées dès la mesure terminée. Seules les mesures (des chiffres) vous sont transmises.
         Personne ne voit leurs photos — ni vous, ni nous.
       </div>
+      </div>
+      <figure class="hero-media reveal">
+        <img src="assets/hero-atelier.jpg" alt="Couturière prenant les mesures d'une robe ivoire sur mannequin dans un atelier lumineux" fetchpriority="high">
+        <figcaption>Le savoir-faire de l'atelier, la mesure à distance.</figcaption>
+      </figure>
     </div>
 
-    <h2 class="section-title">Comment ça marche</h2>
-    <div class="grid3">
+    <div class="stats-band reveal" aria-label="Chiffres clés">
+      <div><strong><span data-count="2">0</span> photos</strong><span>face et profil, guidées</span></div>
+      <div><strong>±<span data-count="2">0</span> cm</strong><span>sur les longueurs, en conditions correctes</span></div>
+      <div><strong><span data-count="0">0</span></strong><span>photo stockée, jamais</span></div>
+      <div><strong><span data-count="3">0</span> min</strong><span>pour votre cliente, sans application</span></div>
+    </div>
+
+    <h2 class="section-title reveal">Comment ça marche</h2>
+    <div class="grid3 reveal">
       <div class="feature"><div class="feature-num">1</div><h3>Vous envoyez votre lien</h3>
       <p>Chaque atelier a son lien de prise de mesure, à envoyer par WhatsApp, SMS ou email. Aucune application à installer pour la cliente.</p></div>
       <div class="feature"><div class="feature-num">2</div><h3>Elle est guidée par la caméra</h3>
@@ -58,18 +74,43 @@
       <p>Fiche complète avec niveau de confiance par mesure. Vous corrigez, validez, imprimez. Aucune découpe sur un chiffre douteux.</p></div>
     </div>
 
-    <h2 class="section-title">Une précision honnête</h2>
-    <div class="panel">
+    <div class="split reveal">
+      <figure class="split-media"><img src="assets/cliente-maison.jpg" alt="Cliente à la maison, téléphone posé, en position de prise de mesure guidée" loading="lazy"></figure>
+      <div class="split-copy">
+        <p class="hero-eyebrow">Côté cliente</p>
+        <h2>Elle pose son téléphone, elle suit le cadre, c'est fait</h2>
+        <p>Pas d'application à installer, pas de compte à créer, pas de mètre ruban à manipuler seule.
+        La caméra guide sa posture en temps réel et prend la photo au bon moment — bras légèrement décollés,
+        corps entier visible. Pensé pour les clientes les moins techniciennes, et respectueux de leur pudeur :
+        aucune photo ne quitte son téléphone.</p>
+        <button class="btn big btn-test" data-start-test>Essayer comme une cliente</button>
+      </div>
+    </div>
+
+    <h2 class="section-title reveal">Une précision honnête</h2>
+    <div class="split reverse reveal">
+      <figure class="split-media"><img src="assets/detail-metre.jpg" alt="Mains de couturière tenant un mètre ruban sur un tissu bordeaux brodé d'or" loading="lazy"></figure>
+      <div class="split-copy panel">
       <p>AtelierMesures vise un <strong>premier essayage fiable à distance</strong>, pas une précision millimétrique —
       aucun outil photo sérieux ne peut la promettre. En conditions correctes (vêtements près du corps, bonne lumière,
       corps entier visible) : longueurs à environ ±1 à 2 cm, tours à environ ±2 à 3 cm, du même ordre que les solutions
       professionnelles du marché. Chaque mesure affiche son niveau de confiance, les valeurs invraisemblables sont
       signalées au lieu d'être affichées comme sûres, et l'outil de calibration intégré ajuste les calculs à vos
       propres mesures au mètre ruban.</p>
+      </div>
     </div>
 
-    <h2 class="section-title">Tarifs</h2>
-    <div class="grid3 pricing">
+    <div class="case-box reveal">
+      <p class="hero-eyebrow">Exemple d'usage</p>
+      <h3>Une cliente à 300 km, une abaya sur mesure, zéro déplacement</h3>
+      <p>Exemple illustratif : l'atelier envoie son lien le matin, la cliente prend ses mesures chez elle en
+      trois minutes, la fiche arrive dans le tableau de bord avec ses niveaux de confiance. L'atelier corrige
+      un tour de taille signalé « à confirmer », valide, et ne garde le premier essayage que pour l'ajustement
+      final. C'est exactement le parcours que vous pouvez tester ci-dessus, sans compte.</p>
+    </div>
+
+    <h2 class="section-title reveal">Tarifs</h2>
+    <div class="grid3 pricing reveal">
       <div class="feature price-card"><h3>Essai</h3><div class="price">0 €</div>
       <p>10 fiches par mois<br>Caméra guidée<br>Page cliente à votre nom<br>Sans carte bancaire</p>
       <button class="btn big full" data-goto-auth="inscription">Commencer gratuitement</button></div>
@@ -81,8 +122,8 @@
       <button class="btn big full" data-goto-auth="inscription">Créer mon atelier</button></div>
     </div>
 
-    <h2 class="section-title">Questions fréquentes</h2>
-    <div class="panel faq">
+    <h2 class="section-title reveal">Questions fréquentes</h2>
+    <div class="panel faq reveal">
       <details><summary>Mes clientes doivent-elles installer une application ?</summary>
       <p>Non. Elles ouvrent votre lien dans le navigateur de leur téléphone. Rien à installer, aucun compte à créer pour elles.</p></details>
       <details><summary>Qui voit les photos de mes clientes ?</summary>
@@ -531,7 +572,7 @@
     <button class="linklike" data-legal="confidentialite">Confidentialité et RGPD</button>
     <button class="linklike" data-legal="cgu">Conditions d'utilisation</button>
   </nav>
-  <p>AtelierMesures — premier essayage à distance. Les mesures calculées doivent être confirmées par l'atelier avant découpe.
+  <p class="footer-brand">AtelierMesures</p><p>Premier essayage à distance. Les mesures calculées doivent être confirmées par l'atelier avant découpe.
   Vos photos ne sont stockées nulle part : le calcul se fait dans le navigateur, sur l'appareil, et les images sont effacées dès la mesure terminée.</p>
 </footer>
 
@@ -546,6 +587,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="app.js?v=20261214-v5-test"></script>
+<script type="module" src="app.js?v=20261214-v6-premium"></script>
 </body>
 </html>
