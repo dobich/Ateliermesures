@@ -139,14 +139,33 @@ $('tab-profil').addEventListener('click',()=>setLiveSide('profil'));
 $('btn-start-camera').addEventListener('click',startCamera);
 $('btn-stop-camera').addEventListener('click',stopCamera);
 async function startCamera(){
-  try{
-    live.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:1707}},audio:false});
-  }catch(e){
-    try{ live.stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false}); }
-    catch(e2){ $('live-status').textContent='⚠ Caméra refusée ou indisponible. Autorisez la caméra dans le navigateur, ou choisissez une photo existante.'; return; }
+  const btn=$('btn-start-camera');
+  btn.disabled=true; btn.textContent='Demande d\'accès à la caméra…';
+  $('live-status').textContent='Autorisez la caméra si le navigateur le demande…';
+  if(!navigator.mediaDevices?.getUserMedia){
+    $('live-status').textContent='⚠ Caméra non accessible dans ce navigateur. Ouvrez le lien dans Chrome ou Safari (pas dans l\'aperçu d\'une autre app), ou choisissez une photo existante.';
+    btn.disabled=false; btn.textContent='Démarrer la caméra'; return;
+  }
+  const attempts=[
+    {video:{facingMode:'user'},audio:false},
+    {video:true,audio:false}
+  ];
+  let lastErr=null;
+  for(const constraints of attempts){
+    try{
+      live.stream=await Promise.race([
+        navigator.mediaDevices.getUserMedia(constraints),
+        new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),10000))
+      ]);
+      break;
+    }catch(e){ lastErr=e; console.warn('getUserMedia',constraints,e); }
+  }
+  if(!live.stream){
+    $('live-status').textContent='⚠ Caméra bloquée ('+(lastErr?.name||lastErr?.message||'erreur')+'). Vérifiez l\'autorisation caméra du navigateur pour ce site, fermez les autres apps qui utilisent la caméra, puis réessayez. Sinon, choisissez une photo existante.';
+    btn.disabled=false; btn.textContent='Réessayer la caméra'; return;
   }
   video.srcObject=live.stream;
-  await video.play();
+  try{ await video.play(); }catch(e){ console.warn(e); }
   $('live-placeholder').classList.add('hidden');
   $('btn-stop-camera').classList.remove('hidden');
   $('btn-capture-now').disabled=false;
