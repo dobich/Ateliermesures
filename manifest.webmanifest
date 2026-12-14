@@ -1,0 +1,17 @@
+{
+  "name": "AtelierMesures — mesures à distance pour ateliers de sur-mesure",
+  "short_name": "AtelierMesures",
+  "description": "Capture guidée face et profil, mesures calculées sur le téléphone, validation par l'atelier avant découpe. Vos photos ne sont stockées nulle part.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#faf7f5",
+  "theme_color": "#7c2d4e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

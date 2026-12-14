@@ -1,0 +1,5 @@
+# API AtelierMesures : config et schéma jamais accessibles en HTTP
+<FilesMatch "^(config\.php|config\.example\.php|schema\.sql|_bootstrap\.php)$">
+  Require all denied
+</FilesMatch>
+Options -Indexes

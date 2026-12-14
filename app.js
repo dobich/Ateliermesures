@@ -25,6 +25,8 @@ const PLANS = {
 };
 const MESURES_DISPONIBLES = ['Tour de poitrine','Tour de taille','Tour de hanches','Largeur d\'épaules',
   'Longueur de manche','Longueur dos','Entrejambe','Tour de cou','Tour de bras'];
+const STATUTS = { 'a-valider': 'À valider', 'validee': 'Validée', 'en-confection': 'En confection', 'livree': 'Livrée' };
+const statutLabel = st => STATUTS[st] || st;
 const ADMIN_PIN_DEMO = '1234'; // démo uniquement — vraie auth côté serveur en production
 
 // ---------- Couche données (localStorage) ----------
@@ -32,8 +34,18 @@ const DB = {
   K_ATELIERS: 'ateliermesures_ateliers_v2',
   K_FICHES: 'ateliermesures_fiches_v2',
   K_V1: 'ateliermesures_fiches_v1',
-  read(key) { try { return JSON.parse(localStorage.getItem(key)) || [] } catch { return [] } },
-  write(key, v) { localStorage.setItem(key, JSON.stringify(v)) },
+  read(key) {
+    try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : [] }
+    catch { console.warn('Données locales corrompues ignorées :', key); return [] }
+  },
+  write(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); return true }
+    catch (e) {
+      console.error('Stockage local plein ou indisponible', e);
+      if (typeof toast === 'function') toast('Stockage du navigateur plein ou bloqué : exportez vos fiches puis supprimez les anciennes.', 'error');
+      return false;
+    }
+  },
   ateliers() { return this.read(this.K_ATELIERS) },
   saveAteliers(a) { this.write(this.K_ATELIERS, a) },
   fiches() { return this.read(this.K_FICHES) },
@@ -138,10 +150,10 @@ function showView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   $('view-' + name).classList.add('active');
   document.querySelectorAll('#main-nav .navbtn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  $('demo-banner').classList.toggle('hidden', isPublic || name === 'auth');
+  $('demo-banner').classList.toggle('hidden', BACKEND.on || isPublic || ['auth','landing','legal','onboarding'].includes(name));
   if (name === 'dashboard') renderDashboard();
   if (name === 'admin') renderAdmin();
-  if (name === 'parametres') renderSettings();
+  if (name === 'parametres') { renderSettings(); renderCalibration(); }
   window.scrollTo(0, 0);
 }
 function renderNav() {
@@ -161,7 +173,7 @@ function renderNav() {
     $('nav-nouvelle').addEventListener('click', () => startFlow('atelier'));
   }
   nav.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
-  $('nav-logout').addEventListener('click', () => { Session.clear(); clearPhotos(); renderNav(); showView('auth'); });
+  $('nav-logout').addEventListener('click', async () => { if (BACKEND.on) await apiCall('auth.php?action=logout', { method: 'POST' }).catch(() => {}); Session.clear(); clearPhotos(); renderNav(); showView('landing'); toast('Vous êtes déconnecté.'); });
 }
 
 // ---------- Auth ----------
@@ -174,6 +186,7 @@ function authError(msg) { const e = $('auth-error'); e.textContent = msg; e.clas
 
 $('btn-login').addEventListener('click', async () => {
   const email = $('login-email').value.trim().toLowerCase(), pw = $('login-password').value;
+  if (BACKEND.on) return remoteLogin(email, pw);
   const a = DB.atelierByEmail(email);
   if (!a || a.passwordHash !== await hashPassword(pw))
     return authError('Email ou mot de passe incorrect. Pas encore de compte ? Créez votre atelier, ou lancez la démo.');
@@ -182,15 +195,17 @@ $('btn-login').addEventListener('click', async () => {
 });
 $('btn-register').addEventListener('click', async () => {
   const nom = $('reg-nom').value.trim(), email = $('reg-email').value.trim().toLowerCase(), pw = $('reg-password').value;
+  if (BACKEND.on) return remoteRegister(nom, email, pw, $('reg-specialite').value);
   if (!nom) return authError('Indiquez le nom de votre atelier.');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authError('Indiquez un email valide.');
   if (pw.length < 6) return authError('Mot de passe : 6 caractères minimum.');
   if (DB.atelierByEmail(email)) return authError('Un compte existe déjà avec cet email sur cet appareil. Connectez-vous.');
   const a = await makeAtelier({ nom, email, password: pw, specialite: $('reg-specialite').value, plan: 'essai' });
   const all = DB.ateliers(); all.push(a); DB.saveAteliers(all);
-  Session.set({ role: 'atelier', atelierId: a.id }); renderNav(); showView('dashboard');
+  Session.set({ role: 'atelier', atelierId: a.id }); renderNav(); startOnboarding(a);
 });
 $('btn-admin-login').addEventListener('click', () => {
+  if (BACKEND.on) return remoteLogin($('admin-email').value.trim().toLowerCase(), $('admin-pin').value);
   if ($('admin-pin').value !== ADMIN_PIN_DEMO) return authError('Code PIN incorrect (démo : 1234).');
   Session.set({ role: 'admin' }); renderNav(); showView('admin');
 });
@@ -224,7 +239,8 @@ function ficheCard(f, showAtelier = false) {
     ${new Date(f.date).toLocaleDateString('fr-FR')} · ${f.mesures.filter(m => m.valeur).length} mesures
     ${f.origine === 'cliente' ? ' · reçue via le lien cliente' : ''}
     ${atelier ? '<br>' + escapeHtml(atelier.nom) : ''}</div>
-    <span class="badge ${f.statut}">${f.statut === 'validee' ? '✓ Validée' : 'À valider'}</span>
+    <span class="badge ${f.statut}">${statutLabel(f.statut)}</span>
+    ${f.dateLivraison ? `<div class="meta livraison">Livraison prévue : ${new Date(f.dateLivraison + 'T12:00').toLocaleDateString('fr-FR')}</div>` : ''}
   </div>`;
 }
 function bindCards(container) {
@@ -241,8 +257,8 @@ function renderDashboard() {
   const fiches = DB.fichesAtelier(a.id);
   $('dash-title').textContent = a.nom;
   $('stat-total').textContent = fiches.length;
-  $('stat-validees').textContent = fiches.filter(f => f.statut === 'validee').length;
-  $('stat-attente').textContent = fiches.filter(f => f.statut !== 'validee').length;
+  $('stat-validees').textContent = fiches.filter(f => f.statut !== 'a-valider').length;
+  $('stat-attente').textContent = fiches.filter(f => f.statut === 'a-valider').length;
   $('stat-mois').textContent = fiches.filter(thisMonth).length;
   const plan = PLANS[a.plan], usage = usageMois(a);
   $('plan-nom').textContent = plan.nom + (plan.prix ? ` — ${plan.prix} €/mois` : ' — gratuit');
@@ -258,17 +274,26 @@ function renderDashboard() {
   $('btn-share-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(
     `Bonjour, pour préparer votre pièce, prenez vos mesures en 2 minutes avec ce lien : ${link}\nVos photos ne sont stockées nulle part : elles servent uniquement au calcul, sur votre téléphone, et sont effacées dès la mesure terminée.`);
   const q = $('search').value.toLowerCase(), st = $('filter-statut').value;
-  const list = fiches.filter(f => (!q || (f.nom + ' ' + f.piece).toLowerCase().includes(q)) && (!st || f.statut === st));
-  $('empty-state').style.display = fiches.length ? 'none' : 'block';
+  const list = fiches.filter(f => (!q || (f.nom + ' ' + f.piece + ' ' + (f.tel || '')).toLowerCase().includes(q)) && (!st || f.statut === st));
+  const tri = $('sort-fiches')?.value || 'date-desc';
+  list.sort((x, y) => tri === 'nom' ? x.nom.localeCompare(y.nom, 'fr')
+    : tri === 'date-asc' ? new Date(x.date) - new Date(y.date)
+    : tri === 'livraison' ? (x.dateLivraison || '9999').localeCompare(y.dateLivraison || '9999')
+    : new Date(y.date) - new Date(x.date));
+  $('empty-state').style.display = list.length ? 'none' : 'block';
+  $('empty-state').textContent = fiches.length
+    ? 'Aucune fiche ne correspond à la recherche ou au filtre.'
+    : 'Aucune fiche pour l\'instant. Cliquez sur « + Nouvelle mesure », ou envoyez votre lien de prise de mesure à une cliente.';
   $('liste-fiches').innerHTML = list.map(f => ficheCard(f)).join('');
   bindCards($('liste-fiches'));
 }
 $('search').addEventListener('input', renderDashboard);
 $('filter-statut').addEventListener('change', renderDashboard);
+$('sort-fiches')?.addEventListener('change', renderDashboard);
 $('btn-export-csv').addEventListener('click', () => { const a = currentAtelier(); if (a) exportCsv(DB.fichesAtelier(a.id), 'ateliermesures-mes-fiches.csv') });
 $('btn-copy-link').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($('share-link').value); $('copy-feedback').textContent = 'Lien copié.'; }
-  catch { $('share-link').select(); document.execCommand('copy'); $('copy-feedback').textContent = 'Lien copié.'; }
+  try { await navigator.clipboard.writeText($('share-link').value); $('copy-feedback').textContent = 'Lien copié.'; toast('Lien cliente copié.'); }
+  catch { $('share-link').select(); document.execCommand('copy'); $('copy-feedback').textContent = 'Lien copié.'; toast('Lien cliente copié.'); }
 });
 
 // ---------- Paramètres atelier ----------
@@ -282,16 +307,26 @@ function renderSettings() {
     `<label><input type="checkbox" value="${escapeHtml(m)}" ${sel.includes(m) ? 'checked' : ''}> ${escapeHtml(m)}</label>`).join('');
   $('settings-feedback').textContent = '';
 }
-$('btn-save-settings').addEventListener('click', () => {
+$('btn-save-settings').addEventListener('click', async () => {
   const a = currentAtelier(); if (!a) return;
   const mesures = [...document.querySelectorAll('#set-mesures input:checked')].map(i => i.value);
-  if (!mesures.length) return alert('Gardez au moins une mesure.');
+  if (!mesures.length) return toast('Gardez au moins une mesure.', 'error');
+  if (BACKEND.on) {
+    try {
+      const r = await apiCall('atelier.php?action=settings', { method: 'POST', body: {
+        nom: $('set-nom').value.trim(), specialite: $('set-specialite').value,
+        settings: { aisanceDefaut: $('set-aisance').value, mesures } } });
+      cacheRemoteUser(r.user); renderNav();
+      $('settings-feedback').textContent = 'Paramètres enregistrés.'; toast('Paramètres enregistrés.');
+    } catch (e) { toast(e.message, 'error'); }
+    return;
+  }
   const all = DB.ateliers(); const x = all.find(y => y.id === a.id);
   x.nom = $('set-nom').value.trim() || x.nom;
   x.specialite = $('set-specialite').value;
   x.settings = { aisanceDefaut: $('set-aisance').value, mesures };
   DB.saveAteliers(all); renderNav();
-  $('settings-feedback').textContent = 'Paramètres enregistrés.';
+  $('settings-feedback').textContent = 'Paramètres enregistrés.'; toast('Paramètres enregistrés.');
 });
 
 // ---------- Admin ----------
@@ -300,7 +335,7 @@ function renderAdmin() {
   $('adm-ateliers').textContent = ateliers.length;
   $('adm-fiches').textContent = fiches.length;
   $('adm-mois').textContent = fiches.filter(thisMonth).length;
-  $('adm-validation').textContent = fiches.length ? Math.round(fiches.filter(f => f.statut === 'validee').length / fiches.length * 100) + '%' : '—';
+  $('adm-validation').textContent = fiches.length ? Math.round(fiches.filter(f => f.statut !== 'a-valider').length / fiches.length * 100) + '%' : '—';
   $('adm-revenu').textContent = ateliers.filter(a => a.statut === 'actif').reduce((s, a) => s + PLANS[a.plan].prix, 0) + ' €';
   // Graphique 6 mois
   const months = [];
@@ -324,9 +359,14 @@ function renderAdmin() {
     <td><span class="badge ${a.statut}">${a.statut === 'actif' ? 'Actif' : 'Suspendu'}</span></td>
     <td><button class="btn ghost" data-toggle-atelier="${a.id}">${a.statut === 'actif' ? 'Suspendre' : 'Réactiver'}</button></td>
   </tr>`).join('') || '<tr><td colspan="7" class="hint">Aucun atelier pour l\'instant. Lancez la démo depuis l\'écran de connexion.</td></tr>';
-  document.querySelectorAll('[data-toggle-atelier]').forEach(b => b.addEventListener('click', () => {
-    const all = DB.ateliers(); const x = all.find(y => y.id === b.dataset.toggleAtelier);
-    x.statut = x.statut === 'actif' ? 'suspendu' : 'actif'; DB.saveAteliers(all); renderAdmin();
+  document.querySelectorAll('[data-toggle-atelier]').forEach(b => b.addEventListener('click', async () => {
+    const all = DB.ateliers(); const x = all.find(y => String(y.id) === String(b.dataset.toggleAtelier));
+    const nouveau = x.statut === 'actif' ? 'suspendu' : 'actif';
+    if (BACKEND.on) {
+      try { await apiCall('admin.php?action=atelier', { method: 'POST', body: { id: +x.id, statut: nouveau } }); await refreshRemoteCache(); }
+      catch (e) { return toast(e.message, 'error'); }
+    } else { x.statut = nouveau; DB.saveAteliers(all); }
+    renderAdmin();
   }));
   const sel = $('adm-filter-atelier'), cur = sel.value;
   sel.innerHTML = '<option value="">Tous les ateliers</option>' + ateliers.map(a => `<option value="${a.id}">${escapeHtml(a.nom)}</option>`).join('');
@@ -335,7 +375,7 @@ function renderAdmin() {
 }
 function renderAdminFiches() {
   const q = $('adm-search').value.toLowerCase(), at = $('adm-filter-atelier').value, st = $('adm-filter-statut').value;
-  const list = DB.fiches().filter(f => (!q || (f.nom + ' ' + f.piece).toLowerCase().includes(q))
+  const list = DB.fiches().filter(f => (!q || (f.nom + ' ' + f.piece + ' ' + (f.tel || '')).toLowerCase().includes(q))
     && (!at || f.atelierId === at) && (!st || f.statut === st));
   $('adm-liste-fiches').innerHTML = list.map(f => ficheCard(f, true)).join('');
   $('adm-empty').classList.toggle('hidden', list.length > 0);
@@ -353,7 +393,8 @@ function showDetail(id) {
   detailReturn = currentView === 'admin' ? 'admin' : 'dashboard';
   const atelier = DB.atelierById(f.atelierId);
   $('detail-content').innerHTML = `
-    <h2>${escapeHtml(f.nom)} <span class="badge ${f.statut}">${f.statut === 'validee' ? '✓ Validée' : 'À valider'}</span></h2>
+    <h2>${escapeHtml(f.nom)} <span class="badge ${f.statut}">${statutLabel(f.statut)}</span>
+    ${f.dateLivraison ? `<div class="meta livraison">Livraison prévue : ${new Date(f.dateLivraison + 'T12:00').toLocaleDateString('fr-FR')}</div>` : ''}</h2>
     <div class="detail-grid">
       <div><strong>Atelier :</strong> ${escapeHtml(atelier?.nom || '—')}</div>
       <div><strong>Origine :</strong> ${f.origine === 'cliente' ? 'Lien cliente' : 'Saisie atelier'}</div>
@@ -362,13 +403,20 @@ function showDetail(id) {
       <div><strong>Téléphone :</strong> ${escapeHtml(f.tel || '—')}</div>
       <div><strong>Date :</strong> ${new Date(f.date).toLocaleString('fr-FR')}</div>
     </div>
-    ${f.notes ? `<p class="hint"><strong>Notes :</strong> ${escapeHtml(f.notes)}</p>` : ''}
+    <div class="detail-actions">
+      <label>Statut de la commande
+        <select id="d-statut">${Object.entries(STATUTS).map(([k, v]) => `<option value="${k}" ${f.statut === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>Date de livraison prévue<input id="d-livraison" type="date" value="${f.dateLivraison || ''}"></label>
+    </div>
+    <label>Notes de l'atelier<textarea id="d-notes" rows="3" placeholder="Tissu, essayages, remarques…">${escapeHtml(f.notes || '')}</textarea></label>
+    <div class="row"><button class="btn primary" id="d-save-meta">Enregistrer statut, livraison et notes</button></div>
+    ${f.historique?.length ? `<p class="hint"><strong>Historique :</strong><br>${f.historique.map(h => escapeHtml(new Date(h.date).toLocaleString('fr-FR') + ' — ' + h.texte)).join('<br>')}</p>` : ''}
     <p class="hint">Aucune photo n'est attachée à cette fiche : seules les mesures ci-dessous ont été conservées.</p>
     <table><thead><tr><th>Mesure</th><th>Valeur (cm)</th><th>Confiance</th><th>Source</th></tr></thead>
     <tbody>${f.mesures.map(m => `<tr><td>${escapeHtml(m.label)}</td><td><strong>${m.valeur ?? '—'}</strong></td>
       <td><span class="conf ${m.confiance}">${m.confiance}</span></td><td>${escapeHtml(m.source)}</td></tr>`).join('')}</tbody></table>
     <div class="row">
-      ${f.statut !== 'validee' ? '<button class="btn primary" id="d-validate">Valider la fiche ✓</button>' : ''}
+      ${f.statut === 'a-valider' ? '<button class="btn primary" id="d-validate">Valider la fiche</button>' : ''}
       <button class="btn" id="d-print">Imprimer / PDF</button>
       <button class="btn" id="d-json">Exporter JSON</button>
       <button class="btn" id="d-csv">Exporter CSV</button>
@@ -378,8 +426,32 @@ function showDetail(id) {
   $('d-print').addEventListener('click', () => window.print());
   $('d-json').addEventListener('click', () => download(new Blob([JSON.stringify(f, null, 2)], { type: 'application/json' }), `fiche-${f.nom.replace(/\s+/g, '-')}.json`));
   $('d-csv').addEventListener('click', () => exportCsv([f], `fiche-${f.nom.replace(/\s+/g, '-')}.csv`));
-  $('d-delete').addEventListener('click', () => { if (confirm('Supprimer cette fiche ?')) { DB.deleteFiche(id); showView(detailReturn); } });
-  const v = $('d-validate'); if (v) v.addEventListener('click', () => { DB.updateFiche(id, { statut: 'validee' }); showDetail(id); });
+  $('d-delete').addEventListener('click', async () => {
+    if (await confirmModal('Supprimer cette fiche ?', `La fiche de ${f.nom} et ses mesures seront définitivement supprimées.`)) {
+      if (BACKEND.on) { try { await apiCall('fiches.php?action=delete', { method: 'POST', body: { id: +id } }); await refreshRemoteCache(); } catch (e) { return toast(e.message, 'error'); } }
+      else DB.deleteFiche(id);
+      toast('Fiche supprimée.'); showView(detailReturn);
+    }
+  });
+  const pushHist = texte => [...(f.historique || []), { date: new Date().toISOString(), texte }];
+  $('d-save-meta').addEventListener('click', async () => {
+    const patch = { statut: $('d-statut').value, dateLivraison: $('d-livraison').value || null, notes: $('d-notes').value.trim() };
+    if (BACKEND.on) {
+      try { await apiCall('fiches.php?action=update', { method: 'POST', body: { id: +id, ...patch } }); await refreshRemoteCache(); }
+      catch (e) { return toast(e.message, 'error'); }
+    } else {
+      if (patch.statut !== f.statut) patch.historique = pushHist('Statut : ' + statutLabel(f.statut) + ' → ' + statutLabel(patch.statut));
+      DB.updateFiche(id, patch);
+    }
+    toast('Fiche mise à jour.'); showDetail(id);
+  });
+  const v = $('d-validate'); if (v) v.addEventListener('click', async () => {
+    if (BACKEND.on) {
+      try { await apiCall('fiches.php?action=update', { method: 'POST', body: { id: +id, statut: 'validee' } }); await refreshRemoteCache(); }
+      catch (e) { return toast(e.message, 'error'); }
+    } else DB.updateFiche(id, { statut: 'validee', historique: pushHist('Fiche validée') });
+    toast('Fiche validée.'); showDetail(id);
+  });
 }
 $('btn-back-dashboard').addEventListener('click', () => showView(detailReturn));
 
@@ -438,9 +510,13 @@ function setStep(n) {
   if (n !== 2 && typeof stopCamera === 'function' && live.stream) stopCamera();
 }
 $('btn-to-photos').addEventListener('click', () => {
-  if (!$('f-nom').value.trim()) return alert(flowMode === 'public' ? 'Indiquez votre prénom.' : 'Indiquez le nom de la cliente.');
+  if (!$('f-nom').value.trim()) { markInvalid('f-nom'); return toast(flowMode === 'public' ? 'Indiquez votre prénom.' : 'Indiquez le nom de la cliente.', 'error'); }
   const t = +$('f-taille').value;
-  if (!t || t < 120 || t > 220) return alert('Indiquez une taille en cm (120–220). Elle sert d\'échelle pour tous les calculs.');
+  if (!t || t < 100 || t > 220) { markInvalid('f-taille'); return toast('Indiquez une taille plausible en cm (100–220). Elle sert d\'échelle pour tous les calculs.', 'error'); }
+  const poids = $('f-poids').value;
+  if (poids && (+poids < 25 || +poids > 250)) { markInvalid('f-poids'); return toast('Poids implausible (25–250 kg), ou laissez le champ vide.', 'error'); }
+  const tel = $('f-tel').value.trim();
+  if (flowMode !== 'public' && tel && !/^[+0-9][0-9 .()-]{7,}$/.test(tel)) { markInvalid('f-tel'); return toast('Numéro de téléphone incomplet, ou laissez le champ vide.', 'error'); }
   setStep(2);
 });
 $('btn-back-cliente').addEventListener('click', () => setStep(1));
@@ -469,30 +545,49 @@ function resetFlowForm() {
   ['f-nom', 'f-tel', 'f-taille', 'f-poids', 'f-notes'].forEach(id => $(id).value = '');
   clearPhotos(); state.mesures = null; setStep(1);
 }
-function saveCurrent(statut) {
+async function saveCurrent(statut) {
   const a = currentAtelier(); if (!a) return;
   const fiche = buildFiche(statut, a.id, 'atelier');
+  if (BACKEND.on) {
+    try {
+      const r = await apiCall('fiches.php?action=create', { method: 'POST', body: fiche });
+      await refreshRemoteCache();
+      resetFlowForm();
+      toast(statut === 'validee' ? 'Fiche enregistrée et validée.' : 'Fiche enregistrée, à valider.');
+      showDetail(String(r.fiche.id));
+    } catch (e) { toast(e.message, 'error'); }
+    return;
+  }
   DB.addFiche(fiche);
   resetFlowForm();
+  toast(statut === 'validee' ? 'Fiche enregistrée et validée.' : 'Fiche enregistrée, à valider.');
   showDetail(fiche.id);
 }
 $('btn-save').addEventListener('click', () => saveCurrent('a-valider'));
 $('btn-save-validate').addEventListener('click', () => saveCurrent('validee'));
 
-$('btn-send-public').addEventListener('click', () => {
+$('btn-send-public').addEventListener('click', async () => {
   const atelierNom = publicNom || publicAtelier?.nom || 'votre atelier';
   const fiche = buildFiche('a-valider', publicAtelier?.id || ('externe-' + publicSlug), 'cliente');
   // Même appareil : la fiche est rattachée à l'atelier local si celui-ci existe ici.
   // Depuis le téléphone de la cliente, sans backend, elle ne peut pas remonter
   // automatiquement : le récapitulatif partageable ci-dessous fait la transmission.
-  if (publicAtelier) DB.addFiche(fiche);
+  let recueServeur = false;
+  if (BACKEND.on) {
+    try {
+      await apiCall('fiches.php?action=public', { method: 'POST', body: { ...fiche, slug: publicSlug, site_web: '' } });
+      recueServeur = true;
+    } catch (e) { console.warn('Envoi serveur échoué, récapitulatif en secours', e); }
+  } else if (publicAtelier) DB.addFiche(fiche);
   const lignes = fiche.mesures.filter(m => m.valeur != null).map(m => `- ${m.label} : ${m.valeur} cm`).join('\n');
   const recap = `Bonjour ${atelierNom}, voici mes mesures prises avec AtelierMesures.\n\n`
     + `Prénom : ${fiche.nom}\nTaille : ${fiche.taille} cm${fiche.poids ? `\nPoids : ${fiche.poids} kg` : ''}\nPièce : ${fiche.piece}\n\n${lignes}\n\n`
     + `Mes photos n'ont pas été conservées : elles ont servi au calcul sur mon téléphone et ont été effacées. Merci de vérifier ces mesures avant découpe.`;
   $('recap-text').value = recap;
   $('btn-recap-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(recap);
-  $('recap-feedback').textContent = '';
+  $('recap-feedback').textContent = recueServeur
+    ? 'Vos mesures ont bien été reçues par l\'atelier. Le récapitulatif ci-dessous est une copie pour vous.'
+    : '';
   resetFlowForm();
   $('panel-resultats').classList.add('hidden');
   $('panel-envoi').classList.remove('hidden');
@@ -517,11 +612,13 @@ $('btn-recap-copy').addEventListener('click', async () => {
     showView('public');
     return;
   }
+  await detectBackend();
   renderNav();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
   const s = Session.get();
   if (s?.role === 'admin') showView('admin');
   else if (s?.role === 'atelier' && currentAtelier()) showView('dashboard');
-  else showView('auth');
+  else showView('landing');
 })();
 
 // ---------- Capture caméra live guidée ----------
@@ -779,36 +876,67 @@ const ellipseCirc=(w,d)=>{ // circonférence approchée (Ramanujan), w=largeur, 
   const a=w/2,b=d/2; return Math.PI*(3*(a+b)-Math.sqrt((3*a+b)*(a+3*b)));
 };
 // Largeur de silhouette (en fraction d'image) à une hauteur relative y, via le masque de segmentation.
-function silhouetteWidth(mask,yFrac){
+// On ne prend que le segment continu qui contient le centre du torse : un min/max
+// global inclurait les bras décollés du buste (consigne de capture !) et
+// gonflerait massivement les tours de poitrine et de taille.
+function silhouetteWidth(mask,yFrac,centerXFrac=0.5){
   if(!mask) return null;
   const y=Math.min(mask.height-1,Math.max(0,Math.round(yFrac*mask.height)));
-  let min=1,max=0,found=false;
-  for(let x=0;x<mask.width;x++){ if(mask.data[y*mask.width+x]>0){found=true;min=Math.min(min,x/mask.width);max=Math.max(max,x/mask.width);} }
-  return found? max-min : null;
+  const cx=Math.min(mask.width-1,Math.max(0,Math.round(centerXFrac*mask.width)));
+  const runs=[]; let start=null;
+  for(let x=0;x<=mask.width;x++){
+    const on=x<mask.width&&mask.data[y*mask.width+x]>0;
+    if(on&&start===null) start=x;
+    if(!on&&start!==null){ runs.push([start,x-1]); start=null; }
+  }
+  if(!runs.length) return null;
+  const containing=runs.find(([a,b])=>cx>=a&&cx<=b);
+  const run=containing||runs.reduce((best,r)=>{
+    const d=Math.min(Math.abs(cx-r[0]),Math.abs(cx-r[1]));
+    const bd=Math.min(Math.abs(cx-best[0]),Math.abs(cx-best[1]));
+    return d<bd?r:best;
+  });
+  return (run[1]-run[0]+1)/mask.width;
 }
 function computeMesures(){
   const tailleCm=+$('f-taille').value, poids=+$('f-poids').value||null;
   const F=state.face.landmarks, P=state.profil.landmarks;
-  // Échelle : hauteur nez→chevilles ≈ 93,5 % de la stature (ratio anthropométrique moyen).
-  const topY=Math.min(F[0].y, F[7]?.y??F[0].y), ankleY=(F[27].y+F[28].y)/2;
-  const bodyFrac=Math.max(.3,ankleY-topY);
-  const cmPerFrac=(tailleCm*0.935)/bodyFrac; // cm par fraction de hauteur d'image
-  const aspect=state.face.img.naturalWidth/state.face.img.naturalHeight;
-  const dCm=(a,b)=>dist({x:a.x*aspect,y:a.y},{x:b.x*aspect,y:b.y})*cmPerFrac;
+  // Échelle par photo : hauteur nez→chevilles ≈ 93,5 % de la stature.
+  // Chaque photo a SA propre échelle : la personne n'est pas forcément à la
+  // même distance de la caméra de face et de profil, réutiliser l'échelle de
+  // face pour la profondeur du profil faussait toutes les circonférences.
+  const scaleFor=(lm,img)=>{
+    const topY=Math.min(lm[0].y, lm[7]?.y??lm[0].y), ankleY=(lm[27].y+lm[28].y)/2;
+    const bodyFrac=Math.max(.3,ankleY-topY);
+    return { cmPerFrac:(tailleCm*0.935)/bodyFrac,
+             aspect:img.naturalWidth/img.naturalHeight };
+  };
+  const sF=scaleFor(F,state.face.img), sP=scaleFor(P,state.profil.img);
+  const dCm=(a,b)=>dist({x:a.x*sF.aspect,y:a.y},{x:b.x*sF.aspect,y:b.y})*sF.cmPerFrac;
   const round=v=>Math.round(v*10)/10;
   const m=(label,valeur,confiance,source)=>({label,valeur:valeur?round(valeur):null,confiance,source});
 
   const shoulderMid=mid(F[11],F[12]), hipMid=mid(F[23],F[24]);
-  // Largeurs/profondeurs de silhouette aux niveaux poitrine, taille, hanches.
-  const levels={
-    poitrine:{y:shoulderMid.y+(hipMid.y-shoulderMid.y)*0.28},
-    taille:{y:shoulderMid.y+(hipMid.y-shoulderMid.y)*0.62},
-    hanches:{y:hipMid.y}
+  // Niveaux de mesure calculés sur chaque photo (cadrages différents possibles),
+  // avec le centre du torse pour isoler le segment du buste dans le masque.
+  const levelPoint=(lm,t)=>{
+    const s=mid(lm[11],lm[12]), h=mid(lm[23],lm[24]);
+    return { y:s.y+(h.y-s.y)*t, x:s.x+(h.x-s.x)*t };
   };
+  const LEVELS={ poitrine:0.28, taille:0.62, hanches:1 };
+  // Plages de plausibilité (circonférence / stature) : hors plage, la
+  // silhouette est suspecte (bras collés, vêtement ample, masque raté) et on
+  // préfère l'estimation morphologique, signalée en confiance basse.
+  const PLAUSIBLE={ poitrine:[0.40,0.75], taille:[0.30,0.68], hanches:[0.43,0.80] };
   const circ=(lvl,fallbackRatio)=>{
-    const wF=silhouetteWidth(state.face.mask,levels[lvl].y);
-    const wP=silhouetteWidth(state.profil.mask,levels[lvl].y);
-    if(wF&&wP) return {v:ellipseCirc(wF*aspect*cmPerFrac,wP*aspect*cmPerFrac),conf:'moyenne',src:'photo face+profil'};
+    const pF=levelPoint(F,LEVELS[lvl]), pP=levelPoint(P,LEVELS[lvl]);
+    const wF=silhouetteWidth(state.face.mask,pF.y,pF.x);
+    const wP=silhouetteWidth(state.profil.mask,pP.y,pP.x);
+    if(wF&&wP){
+      const v=ellipseCirc(wF*sF.aspect*sF.cmPerFrac,wP*sP.aspect*sP.cmPerFrac);
+      const [lo,hi]=PLAUSIBLE[lvl];
+      if(v>=tailleCm*lo&&v<=tailleCm*hi) return {v,conf:'moyenne',src:'photo face+profil'};
+    }
     // Repli niveau 2 : ratio anthropométrique moyen rapporté à la stature, ajusté par l'IMC si poids connu.
     let ratio=fallbackRatio;
     if(poids){const imc=poids/Math.pow(tailleCm/100,2); ratio*=Math.max(.82,Math.min(1.35,0.72+imc*0.013));}
@@ -832,7 +960,17 @@ function computeMesures(){
     m('Hauteur totale',tailleCm,'haute','déclarée')
   ];
   // Ne garder que les mesures demandées par l'atelier (+ aisance et hauteur).
-  const demandees=(flowMode==='public'?publicAtelier:currentAtelier())?.settings?.mesures;
+  // Calibration de l'atelier : coefficients issus de la comparaison au mètre
+  // ruban (Paramètres → Calibration), appliqués en transparence.
+  const calAtelier=(flowMode==='public'?publicAtelier:currentAtelier());
+  const coefs=calAtelier?.settings?.calibration?.coefficients||{};
+  for(const x of toutes){
+    const c=coefs[x.label];
+    if(c&&x.valeur!=null&&!x.label.startsWith('Aisance')&&x.label!=='Hauteur totale'){
+      x.valeur=round(x.valeur*c); x.source+=' · calibrée';
+    }
+  }
+  const demandees=calAtelier?.settings?.mesures;
   return demandees? toutes.filter(x=>demandees.includes(x.label)||x.label.startsWith('Aisance')||x.label==='Hauteur totale') : toutes;
 }
 
@@ -858,3 +996,387 @@ function showResultats(){
   setStep(3);
 }
 
+
+// ============================================================
+// v4 — accueil public, onboarding, légal, calibration, robustesse
+// ============================================================
+
+// ---------- Toasts ----------
+function toast(message, type = 'ok') {
+  const box = $('toasts'); if (!box) return;
+  const el = document.createElement('div');
+  el.className = 'toast' + (type === 'error' ? ' error' : '');
+  el.textContent = message;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), type === 'error' ? 6500 : 4200);
+}
+
+// ---------- Modale de confirmation (remplace confirm()) ----------
+function confirmModal(title, text) {
+  return new Promise(resolve => {
+    const modal = $('modal');
+    $('modal-title').textContent = title;
+    $('modal-text').textContent = text;
+    modal.classList.remove('hidden');
+    const done = v => { modal.classList.add('hidden'); cleanup(); resolve(v); };
+    const onConfirm = () => done(true), onCancel = () => done(false);
+    const onKey = e => { if (e.key === 'Escape') done(false); };
+    const onBackdrop = e => { if (e.target === modal) done(false); };
+    function cleanup() {
+      $('modal-confirm').removeEventListener('click', onConfirm);
+      $('modal-cancel').removeEventListener('click', onCancel);
+      document.removeEventListener('keydown', onKey);
+      modal.removeEventListener('click', onBackdrop);
+    }
+    $('modal-confirm').addEventListener('click', onConfirm);
+    $('modal-cancel').addEventListener('click', onCancel);
+    document.addEventListener('keydown', onKey);
+    modal.addEventListener('click', onBackdrop);
+    $('modal-cancel').focus();
+  });
+}
+
+// ---------- Validation visuelle ----------
+function markInvalid(id) {
+  const el = $(id); if (!el) return;
+  el.classList.add('invalid'); el.focus();
+  el.addEventListener('input', () => el.classList.remove('invalid'), { once: true });
+}
+
+// ---------- Accueil public → auth ----------
+function gotoAuth(tab) {
+  showView('auth');
+  document.querySelector(`.auth-tab[data-auth="${tab}"]`)?.click();
+}
+document.querySelectorAll('[data-goto-auth]').forEach(b =>
+  b.addEventListener('click', () => gotoAuth(b.dataset.gotoAuth)));
+$('btn-landing-demo')?.addEventListener('click', async () => {
+  const demo = await seedDemo();
+  Session.set({ role: 'atelier', atelierId: demo.id }); renderNav(); showView('dashboard');
+  toast('Démo ouverte : espace de l\'atelier d\'exemple.');
+});
+
+// ---------- Onboarding atelier ----------
+function obShow(n) {
+  [1, 2, 3].forEach(i => {
+    $('ob-step' + i).classList.toggle('on', i === n);
+    $('ob-panel-' + i).classList.toggle('hidden', i !== n);
+  });
+  window.scrollTo(0, 0);
+}
+function startOnboarding(atelier) {
+  $('ob-specialite').value = atelier.specialite || 'Robes et abayas';
+  $('ob-aisance').value = atelier.settings?.aisanceDefaut || 'normal';
+  const sel = atelier.settings?.mesures || MESURES_DISPONIBLES;
+  $('ob-mesures').innerHTML = MESURES_DISPONIBLES.map(m =>
+    `<label><input type="checkbox" value="${escapeHtml(m)}" ${sel.includes(m) ? 'checked' : ''}> ${escapeHtml(m)}</label>`).join('');
+  const link = location.origin + location.pathname + '?atelier=' + encodeURIComponent(atelier.slug) + '&nom=' + encodeURIComponent(atelier.nom);
+  $('ob-link').value = link;
+  $('ob-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(
+    `Bonjour, pour préparer votre pièce, prenez vos mesures en 2 minutes avec ce lien : ${link}\nVos photos ne sont stockées nulle part : elles servent uniquement au calcul, sur votre téléphone, et sont effacées dès la mesure terminée.`);
+  obShow(1);
+  showView('onboarding');
+}
+function saveOnboarding(patch) {
+  const a = currentAtelier(); if (!a) return;
+  const all = DB.ateliers(); const x = all.find(y => String(y.id) === String(a.id));
+  Object.assign(x, patch); DB.saveAteliers(all); renderNav();
+  if (BACKEND.on) {
+    apiCall('atelier.php?action=settings', { method: 'POST', body: {
+      nom: x.nom, specialite: x.specialite, settings: x.settings } })
+      .then(r => cacheRemoteUser(r.user)).catch(e => console.warn('Onboarding serveur', e));
+  }
+}
+$('ob-next-1')?.addEventListener('click', () => {
+  const a = currentAtelier();
+  saveOnboarding({ specialite: $('ob-specialite').value,
+    settings: { ...(a.settings || {}), aisanceDefaut: $('ob-aisance').value, mesures: a.settings?.mesures || [...MESURES_DISPONIBLES] } });
+  obShow(2);
+});
+$('ob-back-2')?.addEventListener('click', () => obShow(1));
+$('ob-next-2')?.addEventListener('click', () => {
+  const mesures = [...document.querySelectorAll('#ob-mesures input:checked')].map(i => i.value);
+  if (!mesures.length) return toast('Gardez au moins une mesure.', 'error');
+  const a = currentAtelier();
+  saveOnboarding({ settings: { ...(a.settings || {}), mesures } });
+  obShow(3);
+});
+document.querySelectorAll('[data-ob-skip]').forEach(b => b.addEventListener('click', () => {
+  showView('dashboard'); toast('Vous pourrez régler tout cela dans Paramètres.');
+}));
+$('ob-copy')?.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('ob-link').value); }
+  catch { $('ob-link').select(); document.execCommand('copy'); }
+  $('ob-copy-feedback').textContent = 'Lien copié.';
+  toast('Lien cliente copié.');
+});
+$('ob-finish')?.addEventListener('click', () => {
+  showView('dashboard');
+  toast('Votre atelier est prêt. Envoyez votre lien à votre première cliente.');
+});
+
+// ---------- Pages légales (modèles) ----------
+const LEGAL = {
+  mentions: `<h1>Mentions légales</h1>
+    <p class="modele">Modèle à valider juridiquement avant mise en production commerciale. Remplacez les champs entre crochets par vos informations réelles.</p>
+    <h2>Éditeur du service</h2>
+    <p>[Nom / raison sociale], [forme juridique], [adresse], [SIRET], [email de contact]. Directeur de la publication : [nom].</p>
+    <h2>Hébergement</h2>
+    <p>Le site est hébergé par [hébergeur, adresse]. En version démo, l'application fonctionne entièrement dans le navigateur : aucune donnée n'est transmise à un serveur.</p>
+    <h2>Propriété intellectuelle</h2>
+    <p>L'ensemble des contenus, textes et éléments graphiques du service est protégé. Toute reproduction non autorisée est interdite.</p>
+    <h2>Responsabilité</h2>
+    <p>Les mesures calculées sont des estimations destinées à préparer un premier essayage. L'atelier reste responsable de leur vérification avant toute découpe de tissu.</p>`,
+  confidentialite: `<h1>Confidentialité et RGPD</h1>
+    <p class="modele">Modèle à valider juridiquement avant mise en production commerciale.</p>
+    <h2>Photos : aucun stockage, aucun envoi</h2>
+    <p>Les photos prises pendant la mesure sont traitées <strong>uniquement sur l'appareil de la cliente</strong>,
+    dans son navigateur. Elles ne sont ni envoyées à un serveur, ni stockées, ni visibles par l'atelier ou par
+    l'éditeur du service. Elles sont effacées dès la mesure terminée. Seules les mesures (des chiffres) sont conservées.</p>
+    <h2>Données conservées</h2>
+    <ul>
+      <li>Compte atelier : nom, email, spécialité, plan, réglages.</li>
+      <li>Fiches clientes : prénom ou nom, téléphone si renseigné, taille, poids si renseigné, pièce, mesures, notes de l'atelier, statut de commande.</li>
+      <li>En version démo, ces données vivent uniquement dans le navigateur de l'appareil utilisé (stockage local) et peuvent être effacées en vidant les données du navigateur ou en supprimant les fiches.</li>
+    </ul>
+    <h2>Finalité et base légale</h2>
+    <p>Ces données servent uniquement à la confection sur-mesure demandée par la cliente (exécution du contrat entre la cliente et l'atelier).</p>
+    <h2>Vos droits</h2>
+    <p>Conformément au RGPD, vous disposez d'un droit d'accès, de rectification, d'effacement et d'opposition sur vos données.
+    Adressez votre demande à l'atelier concerné ou à [email de contact]. En production, l'hébergement des données sera situé dans l'Union européenne.</p>
+    <h2>Cookies</h2>
+    <p>Le service n'utilise aucun cookie publicitaire ni traceur tiers. Seul le stockage local du navigateur conserve la session et les fiches en mode démo.</p>`,
+  cgu: `<h1>Conditions générales d'utilisation</h1>
+    <p class="modele">Modèle à valider juridiquement avant mise en production commerciale.</p>
+    <h2>Objet</h2>
+    <p>AtelierMesures permet aux ateliers de sur-mesure de collecter les mesures de leurs clientes à distance, via une capture photo guidée traitée sur l'appareil de la cliente.</p>
+    <h2>Plans et limites</h2>
+    <p>Plan Essai gratuit : 10 fiches par mois. Plan Atelier : 39 €/mois, 100 fiches par mois. Plan Pro : 79 €/mois, fiches illimitées. Sans engagement, résiliable à tout moment.</p>
+    <h2>Précision des mesures</h2>
+    <p>Les mesures sont des estimations (premier essayage à distance), pas des valeurs millimétriques garanties.
+    L'atelier doit les vérifier, notamment celles signalées en confiance basse, avant toute découpe.</p>
+    <h2>Obligations de l'atelier</h2>
+    <p>L'atelier s'engage à informer ses clientes de l'usage de leurs mesures, à ne conserver que les données nécessaires à la commande et à respecter le RGPD.</p>
+    <h2>Disponibilité</h2>
+    <p>Le service est fourni « en l'état » en version démo locale. En production, l'éditeur s'efforcera d'assurer une disponibilité continue sans garantie absolue.</p>`
+};
+let legalReturn = 'landing';
+document.querySelectorAll('[data-legal]').forEach(b => b.addEventListener('click', () => {
+  legalReturn = currentView === 'legal' ? legalReturn : currentView;
+  $('legal-content').innerHTML = LEGAL[b.dataset.legal] || '';
+  showView('legal');
+}));
+$('btn-legal-back')?.addEventListener('click', () => showView(legalReturn === 'legal' ? 'landing' : legalReturn));
+
+// ---------- Calibration atelier ----------
+function renderCalibration() {
+  const a = currentAtelier(); if (!a) return;
+  const fiches = DB.fichesAtelier(a.id).filter(f => f.mesures.some(m => m.valeur != null));
+  const sel = $('cal-fiche'), cur = sel.value;
+  sel.innerHTML = '<option value="">Choisir une fiche…</option>' + fiches.map(f =>
+    `<option value="${f.id}">${escapeHtml(f.nom)} — ${escapeHtml(f.piece)} (${new Date(f.date).toLocaleDateString('fr-FR')})</option>`).join('');
+  sel.value = fiches.some(f => f.id === cur) ? cur : '';
+  renderCalTable();
+  renderCalCurrent(a);
+}
+function renderCalCurrent(a) {
+  const cal = a.settings?.calibration;
+  const box = $('cal-current');
+  if (!cal?.coefficients || !Object.keys(cal.coefficients).length) {
+    box.innerHTML = '<p class="hint">Aucune calibration enregistrée : les mesures sont affichées sans ajustement.</p>';
+    return;
+  }
+  box.innerHTML = `<h3>Coefficients actuels</h3>
+    <p class="hint">Issus de ${cal.nbReferences || 1} fiche(s) de référence, dernière calibration le ${new Date(cal.date).toLocaleDateString('fr-FR')}.
+    Écart moyen constaté avant ajustement : ${cal.ecartMoyen ?? '—'} cm.</p>
+    <table class="cal-table"><thead><tr><th>Mesure</th><th>Coefficient</th><th>Effet</th></tr></thead>
+    <tbody>${Object.entries(cal.coefficients).map(([label, c]) =>
+      `<tr><td>${escapeHtml(label)}</td><td>× ${c.toFixed(3)}</td><td>${c >= 1 ? '+' : ''}${((c - 1) * 100).toFixed(1)} %</td></tr>`).join('')}</tbody></table>`;
+}
+function renderCalTable() {
+  const id = $('cal-fiche').value;
+  const wrap = $('cal-table-wrap');
+  $('btn-cal-save').disabled = !id;
+  if (!id) { wrap.innerHTML = '<p class="hint">Choisissez une fiche prise avec l\'application, puis saisissez vos mesures au mètre ruban en face de chaque valeur.</p>'; return; }
+  const f = DB.fiches().find(x => x.id === id); if (!f) return;
+  wrap.innerHTML = `<table class="cal-table"><thead><tr><th>Mesure</th><th>Application (cm)</th><th>Votre mètre ruban (cm)</th><th>Écart</th></tr></thead>
+    <tbody>${f.mesures.filter(m => m.valeur != null && !m.label.startsWith('Aisance') && m.label !== 'Hauteur totale').map(m =>
+      `<tr><td>${escapeHtml(m.label)}</td><td>${m.valeur}</td>
+       <td><input type="number" step="0.1" min="5" max="300" data-cal-label="${escapeHtml(m.label)}" data-cal-app="${m.valeur}" placeholder="—" aria-label="Mesure réelle ${escapeHtml(m.label)}"></td>
+       <td data-cal-ecart>—</td></tr>`).join('')}</tbody></table>`;
+  wrap.querySelectorAll('[data-cal-label]').forEach(inp => inp.addEventListener('input', () => {
+    const cell = inp.closest('tr').querySelector('[data-cal-ecart]');
+    const reel = parseFloat(inp.value), app = parseFloat(inp.dataset.calApp);
+    if (isNaN(reel)) { cell.textContent = '—'; cell.className = ''; return; }
+    const ecart = Math.round((reel - app) * 10) / 10;
+    cell.textContent = (ecart > 0 ? '+' : '') + ecart + ' cm';
+    cell.className = Math.abs(ecart) <= 2 ? 'ecart-ok' : 'ecart-ko';
+  }));
+}
+$('cal-fiche')?.addEventListener('change', renderCalTable);
+$('btn-cal-save')?.addEventListener('click', () => {
+  const a = currentAtelier(); if (!a) return;
+  const saisies = [...document.querySelectorAll('[data-cal-label]')]
+    .map(inp => ({ label: inp.dataset.calLabel, app: parseFloat(inp.dataset.calApp), reel: parseFloat(inp.value) }))
+    .filter(x => !isNaN(x.reel) && x.app > 0);
+  if (saisies.length < 2) return toast('Saisissez au moins 2 mesures réelles au mètre ruban.', 'error');
+  const prev = a.settings?.calibration || { coefficients: {}, nbReferences: 0 };
+  const n = prev.nbReferences || 0;
+  const coefficients = { ...prev.coefficients };
+  let sommeEcarts = 0;
+  for (const x of saisies) {
+    const ratio = x.reel / x.app;
+    // Moyenne pondérée avec les calibrations précédentes, bornée pour éviter
+    // qu'une saisie aberrante ne dérègle toutes les fiches suivantes.
+    const ancien = coefficients[x.label] || 1;
+    coefficients[x.label] = Math.max(0.85, Math.min(1.18, (ancien * n + ratio) / (n + 1)));
+    sommeEcarts += Math.abs(x.reel - x.app);
+  }
+  const all = DB.ateliers(); const at = all.find(y => y.id === a.id);
+  at.settings = { ...(at.settings || {}), calibration: {
+    coefficients, nbReferences: n + 1, date: new Date().toISOString(),
+    ecartMoyen: Math.round(sommeEcarts / saisies.length * 10) / 10 } };
+  DB.saveAteliers(all);
+  renderCalCurrent(at);
+  if (BACKEND.on) {
+    apiCall('atelier.php?action=calibration', { method: 'POST', body: at.settings.calibration })
+      .then(r => cacheRemoteUser(r.user))
+      .catch(e => toast('Calibration locale OK, envoi serveur échoué : ' + e.message, 'error'));
+  }
+  toast(`Calibration enregistrée : écart moyen ${at.settings.calibration.ecartMoyen} cm, coefficients appliqués aux nouvelles fiches.`);
+});
+$('btn-cal-reset')?.addEventListener('click', async () => {
+  const a = currentAtelier(); if (!a) return;
+  if (!await confirmModal('Réinitialiser la calibration ?', 'Les coefficients d\'ajustement seront supprimés et les nouvelles fiches reviendront aux valeurs brutes de l\'application.')) return;
+  const all = DB.ateliers(); const at = all.find(y => y.id === a.id);
+  if (at.settings) delete at.settings.calibration;
+  DB.saveAteliers(all); renderCalCurrent(at);
+  if (BACKEND.on) apiCall('atelier.php?action=calibration', { method: 'POST', body: { reset: true } })
+    .then(r => cacheRemoteUser(r.user)).catch(e => toast(e.message, 'error'));
+  toast('Calibration réinitialisée.');
+});
+
+// ============================================================
+// Couche API — point d'accroche backend (voir BACKEND.md)
+// Aujourd'hui : implémentation locale via DB (localStorage).
+// Demain : remplacer chaque méthode par un appel HTTP authentifié
+// (ex. Supabase) sans toucher à l'interface ni au moteur de calcul.
+// ============================================================
+const API = {
+  // Auth atelier — futur : POST /auth/login, POST /auth/register (JWT/session serveur)
+  async login(email, password) {
+    const a = DB.atelierByEmail(email);
+    if (!a || a.passwordHash !== await hashPassword(password)) throw new Error('identifiants');
+    return a;
+  },
+  async register(data) {
+    const a = await makeAtelier(data);
+    const all = DB.ateliers(); all.push(a); DB.saveAteliers(all);
+    return a;
+  },
+  // Fiches — futur : GET/POST/PATCH/DELETE /fiches (RLS par atelier)
+  async listFiches(atelierId) { return DB.fichesAtelier(atelierId); },
+  async createFiche(fiche) { DB.addFiche(fiche); return fiche; },
+  async updateFiche(id, patch) { DB.updateFiche(id, patch); },
+  async deleteFiche(id) { DB.deleteFiche(id); },
+  // Réception fiche cliente — futur : POST public /public/:slug/fiches
+  // (le lien cliente enverra directement la fiche, fini le récap WhatsApp)
+  async submitPublicFiche(slug, fiche) {
+    const a = DB.atelierBySlug(slug);
+    if (a) { fiche.atelierId = a.id; DB.addFiche(fiche); return { recue: true }; }
+    return { recue: false, raison: 'atelier introuvable sur cet appareil (backend requis)' };
+  },
+  // Plans/paiement — futur : Stripe Checkout + webhooks, quotas côté serveur
+  planOf(atelier) { return PLANS[atelier.plan]; }
+};
+
+// ============================================================
+// Backend réel (o2switch/PHP) avec repli démo local automatique.
+// Détection : GET api/health.php. Si l'API répond, auth/fiches/paramètres
+// passent par le serveur (sessions + CSRF) et un cache local synchronisé
+// alimente l'interface existante. Sinon (GitHub Pages), mode démo local.
+// Aucune photo ne transite : l'API ne reçoit que des chiffres.
+// ============================================================
+const BACKEND = { on: false, csrf: null, user: null };
+
+async function apiCall(path, { method = 'GET', body = null } = {}) {
+  const res = await fetch('api/' + path, {
+    method, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(BACKEND.csrf ? { 'X-CSRF-Token': BACKEND.csrf } : {}) },
+    body: body ? JSON.stringify(body) : null,
+  });
+  let data = {};
+  try { data = await res.json(); } catch { /* réponse non JSON */ }
+  if (!res.ok || data.ok === false) throw new Error(data.error || ('Erreur serveur (' + res.status + ')'));
+  if (data.csrf) BACKEND.csrf = data.csrf;
+  return data;
+}
+
+function cacheRemoteUser(u) {
+  if (!u) return;
+  BACKEND.user = u;
+  const atelier = { ...u, id: String(u.id),
+    settings: { ...(u.settings || {}), calibration: u.calibration || undefined } };
+  const others = DB.ateliers().filter(a => String(a.id) !== String(u.id));
+  DB.saveAteliers([atelier, ...others]);
+}
+async function refreshRemoteCache() {
+  if (!BACKEND.on || !BACKEND.user) return;
+  if (BACKEND.user.role === 'admin') {
+    const r = await apiCall('admin.php?action=stats');
+    DB.saveAteliers(r.ateliers.map(a => ({ ...a, id: String(a.id),
+      settings: { ...(a.settings || {}), calibration: a.calibration || undefined } })));
+    DB.saveFiches(r.fiches.map(f => ({ ...f, id: String(f.id), atelierId: String(f.atelierId) })));
+  } else {
+    const r = await apiCall('fiches.php?action=list');
+    DB.saveFiches(r.fiches.map(f => ({ ...f, id: String(f.id), atelierId: String(f.atelierId) })));
+  }
+}
+async function enterRemoteSession(user, { onboarding = false } = {}) {
+  cacheRemoteUser(user);
+  Session.set({ role: user.role, atelierId: String(user.id) });
+  await refreshRemoteCache();
+  renderNav();
+  if (user.role === 'admin') showView('admin');
+  else if (onboarding) startOnboarding(currentAtelier());
+  else showView('dashboard');
+}
+async function remoteLogin(email, password) {
+  try {
+    const r = await apiCall('auth.php?action=login', { method: 'POST', body: { email, password } });
+    await enterRemoteSession(r.user);
+    toast('Bienvenue, ' + r.user.nom + '.');
+  } catch (e) { authError(e.message); }
+}
+async function remoteRegister(nom, email, password, specialite) {
+  if (!nom) return authError('Indiquez le nom de votre atelier.');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authError('Indiquez un email valide.');
+  if (password.length < 8) return authError('Mot de passe : 8 caractères minimum.');
+  try {
+    const r = await apiCall('auth.php?action=register', { method: 'POST',
+      body: { nom, email, password, specialite, site_web: '' } });
+    await enterRemoteSession(r.user, { onboarding: true });
+  } catch (e) { authError(e.message); }
+}
+async function detectBackend() {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3500);
+    const res = await fetch('api/health.php', { credentials: 'same-origin', signal: ctrl.signal });
+    clearTimeout(t);
+    const data = await res.json().catch(() => ({}));
+    BACKEND.on = res.ok && data.ok === true;
+  } catch { BACKEND.on = false; }
+  if (!BACKEND.on) return;
+  // Mode backend : masquer la démo, admin par email+mot de passe.
+  $('btn-seed-demo')?.classList.add('hidden');
+  $('btn-landing-demo')?.classList.add('hidden');
+  $('wrap-admin-email')?.classList.remove('hidden');
+  $('label-admin-pin').textContent = 'Mot de passe administrateur';
+  $('admin-hint').textContent = 'Connexion administrateur du serveur.';
+  try {
+    const me = await apiCall('auth.php?action=me');
+    if (me.user) { cacheRemoteUser(me.user); await refreshRemoteCache(); }
+    else Session.clear();
+  } catch { /* session absente */ }
+}
