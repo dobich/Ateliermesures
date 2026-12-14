@@ -141,6 +141,7 @@ const params = new URLSearchParams(location.search);
 const publicSlug = params.get('atelier');
 const publicNom = params.get('nom');
 const isPublic = !!publicSlug;
+const isTestRoute = !isPublic && params.get('test') === '1';
 let publicAtelier = null; // résolu localement si l'atelier existe sur cet appareil
 
 // ---------- Navigation ----------
@@ -150,7 +151,7 @@ function showView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   $('view-' + name).classList.add('active');
   document.querySelectorAll('#main-nav .navbtn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  $('demo-banner').classList.toggle('hidden', BACKEND.on || isPublic || ['auth','landing','legal','onboarding'].includes(name));
+  $('demo-banner').classList.toggle('hidden', BACKEND.on || isPublic || ['auth','landing','legal','onboarding','test'].includes(name) || flowMode === 'test');
   if (name === 'dashboard') renderDashboard();
   if (name === 'admin') renderAdmin();
   if (name === 'parametres') { renderSettings(); renderCalibration(); }
@@ -158,7 +159,7 @@ function showView(name) {
 }
 function renderNav() {
   const s = Session.get(), nav = $('main-nav');
-  if (isPublic || !s) { nav.innerHTML = ''; $('brand-sub').textContent = ''; return; }
+  if (isPublic || isTestRoute || !s) { nav.innerHTML = ''; $('brand-sub').textContent = ''; return; }
   if (s.role === 'admin') {
     $('brand-sub').textContent = '· Admin';
     nav.innerHTML = `<button class="navbtn" data-view="admin">Admin</button>
@@ -457,7 +458,7 @@ $('btn-back-dashboard').addEventListener('click', () => showView(detailReturn));
 
 // ---------- Flux prise de mesures (atelier ou cliente) ----------
 const state = { face: null, profil: null, mesures: null };
-let flowMode = 'atelier'; // 'atelier' | 'public'
+let flowMode = 'atelier'; // 'atelier' | 'public' | 'test' (test : rien n'est enregistré, aucun envoi)
 
 // Libère définitivement les images en mémoire et leurs aperçus DOM.
 // Appelée à l'enregistrement, à l'envoi et à l'abandon du flux.
@@ -476,7 +477,8 @@ function clearPhotos() {
 function startFlow(mode) {
   flowMode = mode;
   const pub = mode === 'public';
-  if (!pub) {
+  const test = mode === 'test';
+  if (mode === 'atelier') {
     const a = currentAtelier();
     if (a && planAtteint(a)) {
       alert(`Limite du plan ${PLANS[a.plan].nom} atteinte (${PLANS[a.plan].limiteMois} fiches ce mois-ci). Passez à un plan supérieur pour continuer.`);
@@ -484,17 +486,21 @@ function startFlow(mode) {
     }
     if (a) $('f-coupe').value = a.settings?.aisanceDefaut || 'normal';
   }
-  $('flow-title').textContent = pub ? 'Vos mesures' : 'Nouvelle prise de mesures';
-  $('label-nom').textContent = pub ? 'Votre prénom *' : 'Nom de la cliente *';
+  $('flow-title').textContent = test ? 'Test de mesure — sans compte, rien n\'est enregistré' : pub ? 'Vos mesures' : 'Nouvelle prise de mesures';
+  $('label-nom').textContent = test ? 'Votre prénom (optionnel)' : pub ? 'Votre prénom *' : 'Nom de la cliente *';
   $('f-nom').placeholder = pub ? 'Ex. Sara' : 'Ex. Sara Benali';
-  $('wrap-tel').classList.toggle('hidden', pub);
-  $('wrap-coupe').classList.toggle('hidden', pub);
-  $('wrap-notes').classList.toggle('hidden', pub);
-  $('res-actions-atelier').classList.toggle('hidden', pub);
+  $('wrap-tel').classList.toggle('hidden', pub || test);
+  $('wrap-coupe').classList.toggle('hidden', pub || test);
+  $('wrap-notes').classList.toggle('hidden', pub || test);
+  $('res-actions-atelier').classList.toggle('hidden', pub || test);
   $('res-actions-public').classList.toggle('hidden', !pub);
+  $('res-actions-test').classList.toggle('hidden', !test);
+  $('res-test-note').classList.toggle('hidden', !test);
   $('btn-manuel').classList.toggle('hidden', pub);
   document.querySelectorAll('#table-mesures .col-tech').forEach(c => c.classList.toggle('hidden', pub));
-  $('res-hint').innerHTML = pub
+  $('res-hint').innerHTML = test
+    ? 'Voici vos mesures de test, avec leur niveau de confiance. Comparez-les à votre mètre ruban.'
+    : pub
     ? 'Voici vos mesures. Vous pouvez corriger une valeur si vous la connaissez déjà. L\'atelier les vérifiera avant de couper le tissu.'
     : 'Valeurs calculées depuis les photos, modifiables. Vérifiez les mesures critiques avant découpe. Confiance : <span class="conf haute">haute</span> <span class="conf moyenne">moyenne</span> <span class="conf basse">à confirmer</span>';
   $('panel-envoi').classList.add('hidden');
@@ -510,19 +516,24 @@ function setStep(n) {
   if (n !== 2 && typeof stopCamera === 'function' && live.stream) stopCamera();
 }
 $('btn-to-photos').addEventListener('click', () => {
-  if (!$('f-nom').value.trim()) { markInvalid('f-nom'); return toast(flowMode === 'public' ? 'Indiquez votre prénom.' : 'Indiquez le nom de la cliente.', 'error'); }
+  if (flowMode !== 'test' && !$('f-nom').value.trim()) { markInvalid('f-nom'); return toast(flowMode === 'public' ? 'Indiquez votre prénom.' : 'Indiquez le nom de la cliente.', 'error'); }
   const t = +$('f-taille').value;
   if (!t || t < 100 || t > 220) { markInvalid('f-taille'); return toast('Indiquez une taille plausible en cm (100–220). Elle sert d\'échelle pour tous les calculs.', 'error'); }
   const poids = $('f-poids').value;
   if (poids && (+poids < 25 || +poids > 250)) { markInvalid('f-poids'); return toast('Poids implausible (25–250 kg), ou laissez le champ vide.', 'error'); }
   const tel = $('f-tel').value.trim();
-  if (flowMode !== 'public' && tel && !/^[+0-9][0-9 .()-]{7,}$/.test(tel)) { markInvalid('f-tel'); return toast('Numéro de téléphone incomplet, ou laissez le champ vide.', 'error'); }
+  if (flowMode === 'atelier' && tel && !/^[+0-9][0-9 .()-]{7,}$/.test(tel)) { markInvalid('f-tel'); return toast('Numéro de téléphone incomplet, ou laissez le champ vide.', 'error'); }
   setStep(2);
 });
 $('btn-back-cliente').addEventListener('click', () => setStep(1));
 $('btn-back-photos').addEventListener('click', () => setStep(2));
 $('btn-back-photos-public').addEventListener('click', () => setStep(2));
 $('btn-public-start').addEventListener('click', () => startFlow('public'));
+// Test sans compte : aucune fiche, aucun envoi API, aucun localStorage.
+document.querySelectorAll('[data-start-test]').forEach(b => b.addEventListener('click', () => showView('test')));
+$('btn-test-start').addEventListener('click', () => startFlow('test'));
+$('btn-test-back').addEventListener('click', () => showView('landing'));
+$('btn-test-again').addEventListener('click', () => { resetFlowForm(); startFlow('test'); });
 
 function collectMesures() {
   document.querySelectorAll('#table-mesures input').forEach(inp => {
@@ -614,6 +625,11 @@ $('btn-recap-copy').addEventListener('click', async () => {
   }
   await detectBackend();
   renderNav();
+  if (isTestRoute) {
+    document.title = 'Tester la mesure — AtelierMesures';
+    showView('test');
+    return;
+  }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
   const s = Session.get();
   if (s?.role === 'admin') showView('admin');
@@ -943,7 +959,7 @@ function computeMesures(){
     return {v:tailleCm*ratio,conf:'basse',src:'estimation morphologique'};
   };
   const poitrine=circ('poitrine',0.545), tailleM=circ('taille',0.455), hanches=circ('hanches',0.585);
-  const coupeVal=flowMode==='public'?(publicAtelier?.settings?.aisanceDefaut||'normal'):$('f-coupe').value;
+  const coupeVal=flowMode==='test'?'normal':flowMode==='public'?(publicAtelier?.settings?.aisanceDefaut||'normal'):$('f-coupe').value;
   const coupeFactor={'ajuste':0,'normal':2,'fluide':5,'tres-ample':9}[coupeVal]??2;
 
   const toutes=[
@@ -962,7 +978,7 @@ function computeMesures(){
   // Ne garder que les mesures demandées par l'atelier (+ aisance et hauteur).
   // Calibration de l'atelier : coefficients issus de la comparaison au mètre
   // ruban (Paramètres → Calibration), appliqués en transparence.
-  const calAtelier=(flowMode==='public'?publicAtelier:currentAtelier());
+  const calAtelier=(flowMode==='test'?null:flowMode==='public'?publicAtelier:currentAtelier());
   const coefs=calAtelier?.settings?.calibration?.coefficients||{};
   for(const x of toutes){
     const c=coefs[x.label];
@@ -980,19 +996,20 @@ $('btn-analyser').addEventListener('click',()=>{
 });
 $('btn-manuel').addEventListener('click',()=>{
   const tailleCm=+$('f-taille').value;
-  const labels=(currentAtelier()?.settings?.mesures?.length?currentAtelier().settings.mesures:MESURES_DISPONIBLES);
+  const labels=(flowMode!=='test'&&currentAtelier()?.settings?.mesures?.length?currentAtelier().settings.mesures:MESURES_DISPONIBLES);
   state.mesures=labels.map(l=>({label:l,valeur:null,confiance:'basse',source:'saisie manuelle'}));
   state.mesures.push({label:'Hauteur totale',valeur:tailleCm,confiance:'haute',source:'déclarée'});
   showResultats();
 });
 
 function showResultats(){
-  $('res-title').innerHTML=(flowMode==='public'?'Vos mesures — ':'Fiche mesures — ')+escapeHtml($('f-nom').value);
+  $('res-title').innerHTML=(flowMode==='test'?'Vos mesures de test'+($('f-nom').value.trim()?' — '+escapeHtml($('f-nom').value):''):flowMode==='public'?'Vos mesures — '+escapeHtml($('f-nom').value):'Fiche mesures — '+escapeHtml($('f-nom').value));
   document.querySelector('#table-mesures tbody').innerHTML=state.mesures.map((m,i)=>`
     <tr><td>${escapeHtml(m.label)}</td>
     <td><input type="number" step="0.1" data-i="${i}" value="${m.valeur??''}" placeholder="—"></td>
     <td class="col-tech ${flowMode==='public'?'hidden':''}"><span class="conf ${m.confiance}">${m.confiance}</span></td>
-    <td class="col-tech ${flowMode==='public'?'hidden':''}">${escapeHtml(m.source)}</td></tr>`).join('');
+    <td class="col-tech col-source ${flowMode==='public'?'hidden':''}">${escapeHtml(m.source)}</td></tr>`).join('');
+  if (flowMode === 'test') clearPhotos(); // test : photos libérées dès les résultats affichés
   setStep(3);
 }
 

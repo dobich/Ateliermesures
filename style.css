@@ -165,3 +165,10 @@ input.invalid,select.invalid{border-color:var(--bad);background:#fff7f6}
 }
 
 .hp{position:absolute;left:-9999px;top:-9999px;height:0;overflow:hidden}
+
+/* ===== Test sans compte ===== */
+.cta-test-wrap{display:inline-flex;flex-direction:column;gap:4px}
+.btn-test{border:2px solid var(--accent);color:var(--accent2);background:#fff7fa}
+.cta-micro{font-size:13px;color:var(--muted);font-weight:600;text-align:center}
+@media(max-width:700px){.cta-test-wrap{width:100%}.cta-test-wrap .btn{width:100%}}
+@media(max-width:700px){.col-source{display:none}}

@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=20261214-v4">
+<link rel="stylesheet" href="style.css?v=20261214-v5-test">
 </head>
 <body>
 <header class="topbar" id="topbar">
@@ -33,6 +33,10 @@
       Vous recevez une fiche de mesures complète, à vérifier avant découpe.</p>
       <div class="row hero-cta">
         <button class="btn primary big" data-goto-auth="inscription">Créer mon atelier — gratuit</button>
+        <span class="cta-test-wrap">
+          <button class="btn big btn-test" data-start-test>Tester la mesure</button>
+          <span class="cta-micro">Gratuit, sans compte, photos jamais stockées</span>
+        </span>
         <button class="btn big" id="btn-landing-demo">Voir la démo</button>
         <button class="btn ghost big" data-goto-auth="atelier">Se connecter</button>
       </div>
@@ -92,6 +96,10 @@
     </div>
     <div class="row hero-cta center-row">
       <button class="btn primary big" data-goto-auth="inscription">Créer mon atelier — gratuit</button>
+      <span class="cta-test-wrap">
+        <button class="btn big btn-test" data-start-test>Tester la mesure</button>
+        <span class="cta-micro">Gratuit, sans compte, photos jamais stockées</span>
+      </span>
     </div>
   </section>
 
@@ -327,6 +335,32 @@
     </div>
   </section>
 
+  <!-- ============ TEST SANS COMPTE ============ -->
+  <section id="view-test" class="view">
+    <div class="public-wrap">
+      <p class="public-atelier">Test gratuit, sans compte</p>
+      <h1>Testez la prise de mesure, là, maintenant</h1>
+      <p class="lead">Pas de compte à créer, pas d'atelier à configurer : vous faites exactement ce que ferait
+      votre cliente, et vous voyez les mesures obtenues. Rien n'est enregistré, à aucun moment.</p>
+      <ol class="public-steps">
+        <li><strong>1. Votre taille</strong><span>Elle sert d'échelle pour tous les calculs. Poids et pièce optionnels.</span></li>
+        <li><strong>2. Deux photos guidées</strong><span>De face puis de profil, la caméra guide en direct, capture automatique.</span></li>
+        <li><strong>3. Vos mesures</strong><span>Affichées avec leur niveau de confiance. Comparez-les à votre mètre ruban.</span></li>
+      </ol>
+      <div class="privacy-box big">
+        <strong>Vos photos ne sont stockées nulle part.</strong>
+        Elles servent uniquement au calcul des mesures, directement sur votre téléphone, et sont
+        effacées dès la mesure terminée. Dans ce test, même les chiffres ne sont pas conservés :
+        aucune fiche n'est créée, rien n'est envoyé.
+      </div>
+      <button id="btn-test-start" class="btn primary big full">Commencer le test</button>
+      <p class="hint center">Vêtements près du corps, pieds nus ou en chaussettes, bonne lumière.
+      Posez le téléphone à hauteur de hanche et reculez jusqu'à voir votre corps entier.
+      Caméra refusée ? Une saisie manuelle reste possible à l'étape photos.</p>
+      <p class="hint center"><button class="linklike" id="btn-test-back">← Retour à l'accueil</button></p>
+    </div>
+  </section>
+
   <!-- ============ PAGE UTILISATRICE FINALE ============ -->
   <section id="view-public" class="view">
     <div class="public-wrap">
@@ -441,13 +475,28 @@
         Seules les mesures ci-dessous (des chiffres) sont transmises à l'atelier.
       </div>
       <table id="table-mesures">
-        <thead><tr><th>Mesure</th><th>Valeur (cm)</th><th class="col-tech">Confiance</th><th class="col-tech">Source</th></tr></thead>
+        <thead><tr><th>Mesure</th><th>Valeur (cm)</th><th class="col-tech">Confiance</th><th class="col-tech col-source">Source</th></tr></thead>
         <tbody></tbody>
       </table>
       <div class="row" id="res-actions-atelier">
         <button id="btn-back-photos" class="btn ghost">← Refaire les photos</button>
         <button id="btn-save" class="btn primary big">Enregistrer la fiche</button>
         <button id="btn-save-validate" class="btn big">Enregistrer et valider ✓</button>
+      </div>
+      <div id="res-test-note" class="hidden">
+        <div class="privacy-box">
+          <strong>Test terminé : rien n'a été enregistré.</strong>
+          Aucune fiche n'a été créée, aucune donnée n'a été envoyée ni conservée sur cet appareil,
+          et vos photos ont été effacées dès le calcul terminé.
+        </div>
+        <p class="hint">Précision honnête : ces mesures visent un <strong>premier essayage fiable</strong>,
+        pas une précision millimétrique — longueurs à environ ±1 à 2 cm, tours à environ ±2 à 3 cm en bonnes
+        conditions. Sortez votre mètre ruban et comparez : c'est le meilleur juge. Dans un vrai atelier,
+        chaque fiche est vérifiée avant découpe et la calibration ajuste les calculs à vos propres mesures.</p>
+      </div>
+      <div class="row hidden" id="res-actions-test">
+        <button id="btn-test-again" class="btn big">Refaire un test</button>
+        <button class="btn primary big" data-goto-auth="inscription">Créer mon atelier</button>
       </div>
       <div class="row hidden" id="res-actions-public">
         <button id="btn-back-photos-public" class="btn ghost">← Refaire les photos</button>
@@ -497,6 +546,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="app.js?v=20261214-v4"></script>
+<script type="module" src="app.js?v=20261214-v5-test"></script>
 </body>
 </html>
