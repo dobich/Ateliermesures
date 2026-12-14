@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AtelierMesures — Prise de mesures à distance pour ateliers de sur-mesure</title>
+<meta name="description" content="Capture guidée face et profil, mesures calculées, validation par l'atelier avant découpe.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">✂</span> AtelierMesures</div>
+  <nav>
+    <button data-view="dashboard" class="navbtn active">Dashboard</button>
+    <button data-view="nouvelle" class="navbtn primary">+ Nouvelle mesure</button>
+  </nav>
+</header>
+
+<main>
+  <!-- DASHBOARD -->
+  <section id="view-dashboard" class="view active">
+    <div class="stats">
+      <div class="stat"><div class="stat-num" id="stat-total">0</div><div class="stat-label">Fiches clientes</div></div>
+      <div class="stat"><div class="stat-num" id="stat-validees">0</div><div class="stat-label">Validées</div></div>
+      <div class="stat"><div class="stat-num" id="stat-attente">0</div><div class="stat-label">À valider</div></div>
+      <div class="stat"><div class="stat-num" id="stat-mois">0</div><div class="stat-label">Ce mois-ci</div></div>
+    </div>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Rechercher une cliente, une pièce…">
+      <select id="filter-statut">
+        <option value="">Tous statuts</option>
+        <option value="a-valider">À valider</option>
+        <option value="validee">Validée</option>
+      </select>
+      <button id="btn-export-csv" class="btn">Exporter CSV</button>
+      <button id="btn-demo" class="btn ghost">Charger une fiche démo</button>
+    </div>
+    <div id="liste-fiches" class="cards"></div>
+    <p id="empty-state" class="empty">Aucune fiche pour l'instant. Cliquez sur « + Nouvelle mesure » pour créer la première, ou chargez la fiche démo pour voir le résultat.</p>
+  </section>
+
+  <!-- NOUVELLE MESURE -->
+  <section id="view-nouvelle" class="view">
+    <h1>Nouvelle prise de mesures</h1>
+    <ol class="steps"><li class="on" id="step1">1 · Cliente</li><li id="step2">2 · Photos</li><li id="step3">3 · Résultats</li></ol>
+
+    <div id="panel-cliente" class="panel">
+      <div class="grid2">
+        <label>Nom de la cliente *<input id="f-nom" required placeholder="Ex. Sara Benali"></label>
+        <label>Téléphone / WhatsApp<input id="f-tel" placeholder="06 …"></label>
+        <label>Taille (cm) *<input id="f-taille" type="number" min="120" max="220" placeholder="165"></label>
+        <label>Poids (kg, optionnel)<input id="f-poids" type="number" min="30" max="200" placeholder="62"></label>
+        <label>Pièce à confectionner
+          <select id="f-piece">
+            <option>Robe</option><option>Abaya</option><option>Costume</option><option>Chemise</option>
+            <option>Pantalon</option><option>Manteau</option><option>Robe de mariée</option><option>Uniforme</option><option>Autre</option>
+          </select></label>
+        <label>Préférence de coupe
+          <select id="f-coupe">
+            <option value="ajuste">Ajusté</option><option value="normal" selected>Normal</option>
+            <option value="fluide">Fluide / ample</option><option value="tres-ample">Très ample</option>
+          </select></label>
+      </div>
+      <label>Notes de l'atelier<textarea id="f-notes" rows="2" placeholder="Longueur souhaitée, tissu, délai…"></textarea></label>
+      <button id="btn-to-photos" class="btn primary big">Continuer vers les photos →</button>
+    </div>
+
+    <div id="panel-photos" class="panel hidden">
+      <div class="conseils">
+        <strong>Pour des mesures fiables :</strong> vêtements près du corps, pieds nus ou chaussettes, bras légèrement décollés du buste,
+        téléphone à hauteur de hanche, corps entier visible, bonne lumière, fond dégagé. Le visage peut être flouté avant envoi.
+      </div>
+      <div class="grid2">
+        <div class="capture">
+          <h3>Photo de face *</h3>
+          <img id="preview-face" class="preview hidden" alt="Photo de face">
+          <canvas id="canvas-face" class="preview hidden"></canvas>
+          <label class="btn file">📷 Prendre / choisir la photo de face
+            <input id="input-face" type="file" accept="image/*" capture="environment" hidden>
+          </label>
+          <p class="hint" id="status-face">En attente de photo</p>
+        </div>
+        <div class="capture">
+          <h3>Photo de profil *</h3>
+          <img id="preview-profil" class="preview hidden" alt="Photo de profil">
+          <canvas id="canvas-profil" class="preview hidden"></canvas>
+          <label class="btn file">📷 Prendre / choisir la photo de profil
+            <input id="input-profil" type="file" accept="image/*" capture="environment" hidden>
+          </label>
+          <p class="hint" id="status-profil">En attente de photo</p>
+        </div>
+      </div>
+      <p id="analyse-status" class="hint"></p>
+      <div class="row">
+        <button id="btn-back-cliente" class="btn ghost">← Retour</button>
+        <button id="btn-analyser" class="btn primary big" disabled>Calculer les mesures</button>
+        <button id="btn-manuel" class="btn ghost">Saisie manuelle sans photos</button>
+      </div>
+    </div>
+
+    <div id="panel-resultats" class="panel hidden">
+      <h2>Fiche mesures — <span id="res-nom"></span></h2>
+      <p class="hint">Valeurs calculées depuis les photos, modifiables. Vérifiez les mesures critiques avant découpe.
+      Confiance : <span class="conf haute">haute</span> <span class="conf moyenne">moyenne</span> <span class="conf basse">à confirmer</span></p>
+      <table id="table-mesures">
+        <thead><tr><th>Mesure</th><th>Valeur (cm)</th><th>Confiance</th><th>Source</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row">
+        <button id="btn-back-photos" class="btn ghost">← Refaire les photos</button>
+        <button id="btn-save" class="btn primary big">Enregistrer la fiche</button>
+        <button id="btn-save-validate" class="btn big">Enregistrer et valider ✓</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- DETAIL -->
+  <section id="view-detail" class="view">
+    <button id="btn-back-dashboard" class="btn ghost">← Dashboard</button>
+    <div id="detail-content" class="panel"></div>
+  </section>
+</main>
+
+<footer>
+  <p>AtelierMesures — premier essayage à distance. Les mesures calculées doivent être confirmées par l'atelier avant découpe.
+  Les photos restent sur l'appareil : le calcul se fait dans le navigateur, aucune image n'est envoyée à un serveur.</p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
